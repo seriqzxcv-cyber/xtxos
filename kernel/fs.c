@@ -2,7 +2,7 @@
 #include "string.h"
 #include "heap.h"
 
-#define FS_MAX_NODES 192
+#define FS_MAX_NODES 384
 
 static fs_node_t g_nodes[FS_MAX_NODES];
 static int g_node_count;
@@ -74,8 +74,31 @@ void fs_init(void)
     mkdir(user, "Загрузки");
     fs_node_t *etc = mkdir(g_root, "etc");
     fs_node_t *system = mkdir(g_root, "system");
-    fs_node_t *tmp = mkdir(g_root, "tmp");
-    (void)tmp;
+    mkdir(g_root, "tmp");
+    mkdir(g_root, "opt");
+
+    /* Unix-like tree: package files are installed below these roots. */
+    fs_node_t *usr = mkdir(g_root, "usr");
+    mkdir(usr, "bin");
+    mkdir(usr, "lib");
+    mkdir(usr, "include");
+    mkdir(usr, "games");
+    fs_node_t *share = mkdir(usr, "share");
+    mkdir(share, "applications");
+    mkdir(share, "doc");
+    mkdir(share, "fonts");
+    mkdir(share, "themes");
+    mkdir(share, "wallpapers");
+
+    fs_node_t *var = mkdir(g_root, "var");
+    fs_node_t *varlib = mkdir(var, "lib");
+    fs_node_t *pkgdir = mkdir(varlib, "pkg");
+    mkdir(pkgdir, "lists");
+    fs_node_t *varcache = mkdir(var, "cache");
+    mkdir(varcache, "pkg");
+
+    fs_node_t *etc_pkg = mkdir(etc, "pkg");
+    (void)etc_pkg;
 
     file(docs, "Заметки.txt",
          "XTXOS — операционная система, написанная с нуля.\n"
@@ -93,10 +116,10 @@ void fs_init(void)
          "Она живёт в памяти ядра и доступна из оболочки и приложения «Файлы».\n");
     file(user, ".profile", "# XTXOS user profile\nexport LANG=ru_RU.UTF-8\n");
     file(etc, "os-release",
-         "NAME=\"XTXOS\"\nVERSION=\"0.2\"\nID=xtxos\n"
-         "PRETTY_NAME=\"XTXOS 0.2\"\nHOME_URL=\"https://xtxos.local\"\n");
+         "NAME=\"XTXOS\"\nVERSION=\"1.0\"\nID=xtxos\n"
+         "PRETTY_NAME=\"XTXOS 1.0\"\nHOME_URL=\"https://xtxos.local\"\n");
     file(etc, "hostname", "xtx-book\n");
-    file(system, "version", "XTXOS 0.2\nbuild: custom kernel, no libc\n");
+    file(system, "version", "XTXOS 1.0\nbuild: custom kernel, no libc\n");
     file(system, "kernel.bin", "ELF32 raw kernel image\n");
     (void)find;
 }
@@ -254,5 +277,108 @@ bool fs_remove(fs_node_t *node)
     *link = node->next;
     node->next = NULL;
     node->parent = NULL;
+    return true;
+}
+
+/* ---------------------------------------------------------------- */
+/* path helpers (installer)                                          */
+/* ---------------------------------------------------------------- */
+
+fs_node_t *fs_mkdir_p(const char *path)
+{
+    if (!path || path[0] != '/')
+        return NULL;
+
+    fs_node_t *cur = g_root;
+    const char *p = path;
+    while (*p == '/')
+        p++;
+
+    char part[64];
+    while (*p) {
+        int n = 0;
+        while (*p && *p != '/' && n < 63)
+            part[n++] = *p++;
+        part[n] = 0;
+        while (*p == '/')
+            p++;
+        if (!n)
+            continue;
+
+        fs_node_t *next = find(cur, part);
+        if (next) {
+            if (!next->dir)
+                return NULL;
+            cur = next;
+        } else {
+            next = mkdir(cur, part);
+            if (!next)
+                return NULL;
+            cur = next;
+        }
+    }
+    return cur;
+}
+
+/* Split an absolute path into the parent directory node and final name. */
+static fs_node_t *path_parent(const char *path, char *name, size_t name_size)
+{
+    if (!path || path[0] != '/')
+        return NULL;
+
+    const char *last = NULL;
+    for (const char *p = path; *p; p++)
+        if (*p == '/')
+            last = p;
+    if (!last || !last[1])
+        return NULL;
+
+    strncpy(name, last + 1, name_size - 1);
+    name[name_size - 1] = 0;
+    if (last == path)
+        return g_root;
+
+    char dir[256];
+    size_t n = (size_t)(last - path);
+    if (n >= sizeof(dir))
+        return NULL;
+    memcpy(dir, path, n);
+    dir[n] = 0;
+    return fs_mkdir_p(dir);
+}
+
+fs_node_t *fs_write_file(const char *path, const char *content)
+{
+    char name[64];
+    fs_node_t *parent = path_parent(path, name, sizeof(name));
+    if (!parent || !parent->dir)
+        return NULL;
+
+    fs_node_t *n = find(parent, name);
+    if (n) {
+        if (n->dir)
+            return NULL;
+        if (!fs_write(n, content ? content : ""))
+            return NULL;
+        return n;
+    }
+    return fs_create(parent, name, false, content ? content : "");
+}
+
+bool fs_append(fs_node_t *node, const char *text)
+{
+    if (!node || node->dir || !text)
+        return false;
+
+    size_t old = node->content ? strlen(node->content) : 0;
+    size_t add = strlen(text);
+    char *buf = kmalloc(old + add + 1);
+    if (!buf)
+        return false;
+    if (old)
+        memcpy(buf, node->content, old);
+    memcpy(buf + old, text, add + 1);
+    node->content = buf;
+    node->size = (uint32_t)(old + add);
     return true;
 }

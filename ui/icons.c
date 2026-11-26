@@ -13,6 +13,9 @@ const char *ui_app_name(int app)
     case APP_ABOUT: return "Об этом компьютере";
     case APP_PKG: return "Пакеты";
     case APP_BROWSER: return "Firefox";
+    case APP_EDITOR: return "Текстовый редактор";
+    case APP_CALENDAR: return "Календарь";
+    case APP_UPDATE: return "Центр обновлений";
     case APP_TRASH: return "Корзина";
     default: return "Приложения";
     }
@@ -207,6 +210,25 @@ static void ui_icon_retro(int app, int x, int y, int s)
         gfx_fill(x + 6, y + 6, s - 12, 2, 0x5A9BD5);
         gfx_fill(cx - s / 8, y + s * 3 / 4, s / 4, s / 8, 0x808080);
         break;
+    case APP_EDITOR:
+        retro_frame(x, y, s, 0xC0C0C0);
+        gfx_fill(x + 5, y + 5, s - 10, s - 10, 0xFFFFFF);
+        for (int i = 0; i < 4; i++)
+            gfx_fill(x + 8, y + 9 + i * 7, s - 16, 1, 0x808080);
+        gfx_line(cx - 3, cy + 6, cx + 5, cy - 4, 0x000080);
+        break;
+    case APP_CALENDAR:
+        retro_frame(x, y, s, 0xC0C0C0);
+        gfx_fill(x + 4, y + 4, s - 8, s / 5, 0x000080);
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 3; c++)
+                gfx_fill(x + 7 + c * (s - 14) / 3, y + s / 3 + r * s / 6, 3, 3, 0x000000);
+        break;
+    case APP_UPDATE:
+        retro_frame(x, y, s, 0x000080);
+        gfx_circle(cx, cy, s * 3 / 10, 0x000080);
+        gfx_text_center(UI_F15B, cx, cy - UI_F15B->cell_h / 2, 0xFFFFFF, "!");
+        break;
     case APP_TRASH:
         gfx_fill(x + s / 4, y + s / 4, s / 2, s * 3 / 5, 0x000000);
         gfx_fill(x + s / 4 + 1, y + s / 4 + 1, s / 2 - 2, s * 3 / 5 - 2, 0xC0C0C0);
@@ -250,6 +272,41 @@ static void draw_browser_globe(int cx, int cy, int s)
     }
 }
 
+static void draw_editor_icon(int cx, int cy, int s)
+{
+    int w = s * 62 / 100, h = s * 72 / 100;
+    int x = cx - w / 2, y = cy - h / 2 + s / 16;
+    gfx_round(x, y, w, h, s / 12, 0xFFFFFF);
+    gfx_round(x + 2, y + 2, w - 4, h - 4, s / 14, 0xF7F8FC);
+    for (int i = 0; i < 4; i++)
+        gfx_fill(x + w / 6, y + h / 5 + i * h / 8, w - w / 3, 2, 0xB9C2D4);
+    gfx_line(cx + s / 12, cy + s / 8, cx + s / 3, cy - s / 8, 0x2F6BFF);
+    gfx_line(cx + s / 12 + 2, cy + s / 8, cx + s / 3 + 2, cy - s / 8, 0x2F6BFF);
+    gfx_fill(cx + s / 3 - 2, cy - s / 8 - 2, 4, 4, 0xF2CC60);
+}
+
+static void draw_calendar_icon(int cx, int cy, int s)
+{
+    int w = s * 70 / 100, h = s * 64 / 100;
+    int x = cx - w / 2, y = cy - h / 2 + s / 14;
+    gfx_round(x, y, w, h, s / 12, 0xFFFFFF);
+    gfx_round(x, y, w, h / 4, s / 12, 0xE8544A);
+    gfx_fill(x, y + h / 5, w, h / 10, 0xE8544A);
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 4; c++)
+            gfx_fill(x + w / 7 + c * w / 5, y + h / 3 + r * h / 6, 3, 3, 0x7C879B);
+}
+
+static void draw_update_icon(int cx, int cy, int s)
+{
+    gfx_circle(cx, cy, s * 32 / 100, 0x2F6BFF);
+    gfx_circle(cx, cy, s * 32 / 100 - 3, 0x5C8DFF);
+    gfx_line(cx - s / 8, cy + s / 10, cx + s / 8, cy + s / 10, 0xFFFFFF);
+    gfx_line(cx + s / 8, cy + s / 10, cx + s / 16, cy + s / 24, 0xFFFFFF);
+    gfx_line(cx + s / 8, cy + s / 10, cx + s / 16, cy + s / 7, 0xFFFFFF);
+    gfx_text_center(UI_F15B, cx, cy - s / 12, 0xFFFFFF, "1");
+}
+
 void ui_icon(int app, int x, int y, int s)
 {
     if (g_theme.retro) {
@@ -285,6 +342,18 @@ void ui_icon(int app, int x, int y, int s)
     case APP_BROWSER:
         icon_base(x, y, s, s / 6, 0xFF9A3D, 0xE8541A);
         draw_browser_globe(cx, cy, s);
+        break;
+    case APP_EDITOR:
+        icon_base(x, y, s, s / 6, 0x4CAF9B, 0x2E8B76);
+        draw_editor_icon(cx, cy, s);
+        break;
+    case APP_CALENDAR:
+        icon_base(x, y, s, s / 6, 0xE86C5E, 0xC84536);
+        draw_calendar_icon(cx, cy, s);
+        break;
+    case APP_UPDATE:
+        icon_base(x, y, s, s / 6, 0x3E9BFF, 0x1E6DE8);
+        draw_update_icon(cx, cy, s);
         break;
     case APP_TRASH:
         draw_trash(cx, cy, s);

@@ -19,8 +19,11 @@ static uint32_t g_last_clock_sec;
 
 static int g_menu_rect[5][4];
 static int g_clock_rect[4];
-static int g_dock_bar_x, g_dock_bar_y = 716, g_dock_step = 64, g_dock_n = 8;
-static int g_dock_apps[8] = { -1, APP_FILES, APP_TERM, APP_CALC, APP_SETTINGS, APP_PKG, APP_BROWSER, APP_ABOUT };
+static int g_dock_bar_x, g_dock_bar_y = 716, g_dock_step = 56, g_dock_n = 11;
+static int g_dock_apps[11] = {
+    -1, APP_FILES, APP_TERM, APP_CALC, APP_SETTINGS, APP_EDITOR,
+    APP_CALENDAR, APP_PKG, APP_UPDATE, APP_BROWSER, APP_ABOUT
+};
 static int g_dock_hover = -1;
 
 static int g_start_app_rect[6][4];
@@ -79,8 +82,8 @@ static const bool g_menu_disabled[5][3] = {
     { false, false, true },
 };
 
-static const int g_def_w[APP_COUNT] = { 860, 760, 340, 860, 500, 760, 940 };
-static const int g_def_h[APP_COUNT] = { 540, 460, 520, 560, 430, 520, 620 };
+static const int g_def_w[APP_COUNT] = { 860, 760, 340, 860, 500, 920, 940, 780, 640, 780 };
+static const int g_def_h[APP_COUNT] = { 540, 460, 520, 560, 430, 600, 620, 540, 560, 600 };
 
 static bool in_rect(int mx, int my, int x, int y, int w, int h)
 {
@@ -590,7 +593,7 @@ static void draw_start_menu(void)
 
     gfx_text(UI_F15B, x + 30, y + 74, g_theme.menu_fg, "Закреплено");
 
-    static const int apps[6] = { APP_FILES, APP_TERM, APP_CALC, APP_SETTINGS, APP_PKG, APP_BROWSER };
+    static const int apps[6] = { APP_FILES, APP_TERM, APP_EDITOR, APP_CALENDAR, APP_PKG, APP_UPDATE };
     for (int i = 0; i < 6; i++) {
         int ax, ay;
         start_app_rect(i, &ax, &ay);
@@ -812,7 +815,7 @@ static void draw_start_menu_retro(void)
         gfx_text_center(UI_PIXEL_F, x + 16, y + 14 + i * 20, 0xFFFFFF, ch);
     }
 
-    static const int apps[6] = { APP_FILES, APP_TERM, APP_CALC, APP_SETTINGS, APP_PKG, APP_BROWSER };
+    static const int apps[6] = { APP_FILES, APP_TERM, APP_EDITOR, APP_CALENDAR, APP_PKG, APP_UPDATE };
     int iy = y + 10;
     for (int i = 0; i < 6; i++) {
         int rx = x + 34, rw = w - 42;
@@ -1171,8 +1174,7 @@ static void handle_mouse(void)
         if (g_ui.start_menu && g_theme.retro) {
             int sx = 4, sy = g_height - 36 - 400;
             if (in_rect(mx, my, sx, sy, 300, 400)) {
-                static const int apps[6] = { APP_FILES, APP_TERM, APP_CALC,
-                                             APP_SETTINGS, APP_PKG, APP_BROWSER };
+                static const int apps[6] = { APP_FILES, APP_TERM, APP_EDITOR, APP_CALENDAR, APP_PKG, APP_UPDATE };
                 for (int i = 0; i < 6; i++) {
                     if (in_rect(mx, my, g_retro_start_rect[i][0], g_retro_start_rect[i][1],
                                 g_retro_start_rect[i][2], g_retro_start_rect[i][3])) {
@@ -1201,8 +1203,7 @@ static void handle_mouse(void)
                 for (int i = 0; i < 6; i++) {
                     if (in_rect(mx, my, g_start_app_rect[i][0], g_start_app_rect[i][1],
                                 g_start_app_rect[i][2], g_start_app_rect[i][3])) {
-                        static const int apps[6] = { APP_FILES, APP_TERM, APP_CALC,
-                                                     APP_SETTINGS, APP_PKG, APP_BROWSER };
+                        static const int apps[6] = { APP_FILES, APP_TERM, APP_EDITOR, APP_CALENDAR, APP_PKG, APP_UPDATE };
                         g_ui.start_menu = 0;
                         win_open(apps[i]);
                         return;
@@ -1425,6 +1426,9 @@ static void handle_key(key_event_t *ev)
         case 's': case 'S': win_open(APP_SETTINGS); return;
         case 'a': case 'A': win_open(APP_ABOUT); return;
         case 'b': case 'B': win_open(APP_BROWSER); return;
+        case 'e': case 'E': win_open(APP_EDITOR); return;
+        case 'k': case 'K': win_open(APP_CALENDAR); return;
+        case 'u': case 'U': win_open(APP_UPDATE); return;
         case 'p': case 'P': win_open(APP_PKG); return;
         case 'm': case 'M': g_ui.start_menu = !g_ui.start_menu; g_ui.dirty = true; return;
         case 'z': case 'Z':
@@ -1474,7 +1478,7 @@ void ui_splash(void)
             gfx_fill(px, py, pw, ph, 0xC0C0C0);
             gfx_bevel(px, py, pw, ph, 1);
             gfx_outline(px, py, pw, ph, 0x000000);
-            gfx_text_center(UI_PIXEL_F, cx, py + 34, 0x000000, "XTXOS 0.2");
+            gfx_text_center(UI_PIXEL_F, cx, py + 34, 0x000000, "XTXOS 1.0");
             gfx_text_center(UI_F13, cx, py + 72, 0x000000,
                             "Запуск графической оболочки...");
             gfx_spinner(cx, py + 150, 28, phase, 0x000080);
@@ -1496,7 +1500,7 @@ void ui_splash(void)
 
             gfx_text_center(&font_ui22b, cx, my + mark + 26, 0xF2F5FA, "XTXOS");
             gfx_text_center(&font_ui13, cx, my + mark + 62, 0x8FA3C4,
-                            "0.2  ·  графическая оболочка");
+                            "1.0  ·  графическая оболочка");
             gfx_spinner(cx, my + mark + 126, 30, phase, 0x2F6BFF);
             gfx_text_center(&font_ui13, cx, my + mark + 176, 0x5F7090,
                             "Запуск рабочего стола...");

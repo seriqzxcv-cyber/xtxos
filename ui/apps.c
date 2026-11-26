@@ -234,7 +234,7 @@ static void files_draw(ui_window_t *w)
     }
 
     gfx_text(UI_F13, cx + 18, cy + 42 + SIDEBAR_COUNT * 36 + 16, g_theme.win_dim, "СИСТЕМА");
-    gfx_text(UI_F15, cx + 48, cy + 42 + SIDEBAR_COUNT * 36 + 42, g_theme.win_fg, "XTXOS 0.2");
+    gfx_text(UI_F15, cx + 48, cy + 42 + SIDEBAR_COUNT * 36 + 42, g_theme.win_fg, "XTXOS 1.0");
 
     /* path bar */
     int px = cx + side + 22, py = cy + 14;
@@ -852,7 +852,7 @@ static void settings_draw(ui_window_t *w)
         ksnprintf(mem, sizeof(mem), "%u КБ занято из %u КБ", heap_used() / 1024, heap_size() / 1024);
 
         const char *labels[] = { "Версия", "Ядро", "Процессор", "Экран", "Память", "Время работы" };
-        const char *values[] = { "XTXOS 0.2", "32-bit x86, без libc", brand,
+        const char *values[] = { "XTXOS 1.0", "32-bit x86, без libc", brand,
                                  "1280 × 800, 32 bpp", mem, upt };
         for (int i = 0; i < 6; i++) {
             int ry = y + 60 + i * 42;
@@ -943,7 +943,7 @@ static void about_draw(ui_window_t *w)
 
     gfx_text_center(UI_F22B, cx + cw / 2, my + mark + 14, g_theme.win_fg, "XTXOS");
     gfx_text_center(UI_F13, cx + cw / 2, my + mark + 50, g_theme.win_dim,
-                    "Версия 0.2");
+                    "Версия 1.0");
 
     int y = my + mark + 86;
     gfx_fill(cx + 30, y, cw - 60, 1, retro ? 0x808080 : 0xE5E5EA);
@@ -961,7 +961,7 @@ static void about_draw(ui_window_t *w)
         { "Процессор", brand },
         { "Память", "256 МБ ОЗУ" },
         { "Графика", "VBE 1280 × 800 × 32" },
-        { "Ядро", "XTX 0.2, 32-bit, без libc" },
+        { "Ядро", "XTX 1.0, 32-bit, без libc" },
         { "Время работы", upt },
     };
     for (int i = 0; i < 5; i++) {
@@ -973,229 +973,7 @@ static void about_draw(ui_window_t *w)
 }
 
 
-/* ---------------------------------------------------------------- */
-/* packages                                                          */
-/* ---------------------------------------------------------------- */
-
-#define PKGUI_MS 900
-
-typedef struct pkgui_state {
-    int selected;
-    char status[440];
-    int row_rect[8][4];
-    int btn_rect[8][4];
-    int row_count;
-    int busy;                  /* 0 — нет, 1 — установка, 2 — удаление */
-    int busy_index;
-    uint32_t busy_t0;
-} pkgui_state_t;
-
-static pkgui_state_t g_pkgui;
-
-static void pkgui_start(int mode, int index)
-{
-    if (g_pkgui.busy)
-        return;
-    g_pkgui.busy = mode;
-    g_pkgui.busy_index = index;
-    g_pkgui.busy_t0 = pit_uptime_ms();
-    g_pkgui.status[0] = 0;
-    g_ui.dirty = true;
-}
-
-/* Driven by gui.c every frame so the progress bar stays animated. */
-static bool pkgui_tick(void)
-{
-    if (!g_pkgui.busy)
-        return false;
-    uint32_t el = pit_uptime_ms() - g_pkgui.busy_t0;
-    if (el >= PKGUI_MS) {
-        package_t *p = pkg_at(g_pkgui.busy_index);
-        if (p) {
-            char msg[440];
-            if (g_pkgui.busy == 1)
-                pkg_install(p->name, msg, sizeof(msg));
-            else
-                pkg_remove(p->name, msg, sizeof(msg));
-            strncpy(g_pkgui.status, msg, sizeof(g_pkgui.status) - 1);
-            g_pkgui.status[sizeof(g_pkgui.status) - 1] = 0;
-        }
-        g_pkgui.busy = 0;
-        g_ui.dirty = true;
-    }
-    return true;
-}
-
-static void pkgui_progress(int cx, int cy, int cw, int ch)
-{
-    int retro = g_theme.retro;
-    gfx_fill_a(cx, cy, cw, ch, retro ? 0xFFFFFF : g_theme.content_bg, 232);
-    int px = cx + cw / 2, py = cy + ch / 2;
-    uint32_t accent = retro ? 0x000080 : g_theme.accent;
-    uint32_t fg = retro ? 0x000000 : g_theme.win_fg;
-    uint32_t dim = retro ? 0x606060 : g_theme.win_dim;
-    uint32_t track = retro ? 0xC0C0C0 : g_theme.button_bg;
-    package_t *p = pkg_at(g_pkgui.busy_index);
-
-    if (p && p->app >= 0)
-        ui_icon(p->app, px - 20, py - 92, 40);
-    else
-        ui_icon(APP_PKG, px - 20, py - 92, 40);
-    gfx_spinner(px, py - 30, 24, (int)((pit_uptime_ms() / 55) % 12), accent);
-    gfx_text_center(UI_F15B, px, py + 4, fg,
-                    g_pkgui.busy == 1 ? "Установка…" : "Удаление…");
-    if (p)
-        gfx_text_center(UI_F13, px, py + 24, dim, p->name);
-
-    int prog = (int)((pit_uptime_ms() - g_pkgui.busy_t0) * 100 / PKGUI_MS);
-    if (prog < 0) prog = 0;
-    if (prog > 100) prog = 100;
-    int bw = cw - 120;
-    if (bw > 260) bw = 260;
-    int bx = px - bw / 2, by = py + 46;
-    gfx_round(bx, by, bw, 8, 4, track);
-    if (prog > 0)
-        gfx_round(bx, by, bw * prog / 100, 8, 4, accent);
-    const char *stage = prog < 30 ? "Проверка зависимостей" :
-                        prog < 65 ? (g_pkgui.busy == 1 ?
-                                     "Загрузка и распаковка" : "Удаление файлов") :
-                                    (g_pkgui.busy == 1 ?
-                                     "Регистрация приложения" : "Очистка");
-    gfx_text_center(UI_F13, px, py + 64, dim, stage);
-}
-
-static void pkg_draw(ui_window_t *w)
-{
-    int cx = ui_content_x(w), cy = ui_content_y(w);
-    int cw = ui_content_w(w), ch = ui_content_h(w);
-    int retro = g_theme.retro;
-    gfx_fill(cx, cy, cw, ch, retro ? 0xC0C0C0 : g_theme.content_bg);
-
-    gfx_text(UI_F22B, cx + 28, cy + 20, retro ? 0x000000 : g_theme.win_fg, "Пакеты");
-    gfx_text(UI_F13, cx + 28, cy + 54, g_theme.win_dim,
-             "Локальный репозиторий XTXOS · без сети");
-
-    int y = cy + 88;
-    g_pkgui.row_count = pkg_count();
-    for (int i = 0; i < g_pkgui.row_count; i++) {
-        package_t *p = pkg_at(i);
-        int rh = 74;
-        g_pkgui.row_rect[i][0] = cx + 16;
-        g_pkgui.row_rect[i][1] = y;
-        g_pkgui.row_rect[i][2] = cw - 32;
-        g_pkgui.row_rect[i][3] = rh - 6;
-        if (retro) {
-            gfx_fill(cx + 16, y, cw - 32, rh - 6, 0xC0C0C0);
-            gfx_bevel(cx + 16, y, cw - 32, rh - 6, 1);
-            gfx_outline(cx + 16, y, cw - 32, rh - 6, 0x000000);
-        } else if (i & 1) {
-            gfx_fill(cx + 16, y, cw - 32, rh - 6, g_theme.panel_bg);
-        }
-        if (i == g_pkgui.selected && g_pkgui.busy == 0 && !retro)
-            gfx_fill_a(cx + 16, y, cw - 32, rh - 6, g_theme.hover_bg, 55);
-        if (p->app >= 0)
-            ui_icon(p->app, cx + 30, y + 12, 38);
-        else
-            ui_icon(APP_PKG, cx + 30, y + 12, 38);
-        gfx_text(UI_F15B, cx + 82, y + 8, retro ? 0x000000 : g_theme.win_fg, p->name);
-        char meta[96];
-        ksnprintf(meta, sizeof(meta), "%s · %u КБ", p->version, p->size_kb);
-        gfx_text(UI_F13, cx + 82, y + 32, g_theme.win_dim, meta);
-        gfx_set_clip(cx + 230, y + 10, cx + cw - 190, y + 30);
-        gfx_text(UI_F13, cx + 230, y + 12, g_theme.win_dim, p->summary);
-        gfx_reset_clip();
-
-        int bx = cx + cw - 170, by = y + 20, bw = 138, bh = 34;
-        g_pkgui.btn_rect[i][0] = bx;
-        g_pkgui.btn_rect[i][1] = by;
-        g_pkgui.btn_rect[i][2] = bw;
-        g_pkgui.btn_rect[i][3] = bh;
-        bool hover = g_pkgui.busy == 0 &&
-                     app_in_rect(g_mouse.x, g_mouse.y, bx, by, bw, bh);
-        const char *label = p->installed ? "Удалить" : "Установить";
-        if (retro) {
-            gfx_fill(bx, by, bw, bh, 0xC0C0C0);
-            gfx_bevel(bx, by, bw, bh, hover ? 0 : 1);
-            gfx_outline(bx, by, bw, bh, 0x000000);
-            gfx_text_center(UI_F13, bx + bw / 2, by + 7, 0x000000, label);
-        } else {
-            uint32_t fill = p->installed ? g_theme.button_bg : g_theme.accent;
-            if (hover)
-                fill = gfx_blend(fill, 0xFFFFFF, 30);
-            gfx_round(bx, by, bw, bh, 9, fill);
-            gfx_text_center(UI_F13, bx + bw / 2, by + 8,
-                            p->installed ? g_theme.win_fg : 0xFFFFFF, label);
-        }
-        if (p->installed)
-            gfx_text(UI_F13, cx + 230, y + 40, 0x30D158, "установлен");
-        y += rh;
-    }
-
-    /* installation log: keep the last three lines of the status message */
-    int log_y = cy + ch - 82, log_h = 58;
-    if (log_y > y) {
-        if (retro) {
-            gfx_fill(cx + 16, log_y, cw - 32, log_h, 0xC0C0C0);
-            gfx_bevel(cx + 16, log_y, cw - 32, log_h, 0);
-            gfx_outline(cx + 16, log_y, cw - 32, log_h, 0x000000);
-        } else {
-            gfx_round(cx + 16, log_y, cw - 32, log_h, 8, g_theme.panel_bg);
-        }
-        int lines = 1;
-        for (const char *s = g_pkgui.status; *s; s++)
-            if (*s == '\n') lines++;
-        int skip = lines > 3 ? lines - 3 : 0;
-        int ln = 0;
-        const char *p = g_pkgui.status;
-        gfx_set_clip(cx + 24, log_y + 2, cx + cw - 24, log_y + log_h - 2);
-        while (*p && ln < lines) {
-            const char *e = strchr(p, '\n');
-            if (ln >= skip) {
-                char linebuf[256];
-                int len = e ? (int)(e - p) : (int)strlen(p);
-                if (len > 255) len = 255;
-                memcpy(linebuf, p, (size_t)len);
-                linebuf[len] = 0;
-                gfx_text(UI_F13, cx + 24, log_y + 6 + (ln - skip) * 16,
-                         retro ? 0x000000 : g_theme.win_fg, linebuf);
-            }
-            ln++;
-            if (!e)
-                break;
-            p = e + 1;
-        }
-        gfx_reset_clip();
-    }
-
-    gfx_text(UI_F13, cx + 24, cy + ch - 18, g_theme.win_dim,
-             "pkg install firefox · pkg remove firefox");
-
-    if (g_pkgui.busy)
-        pkgui_progress(cx, cy, cw, ch);
-}
-
-static void pkg_click(ui_window_t *w, int mx, int my)
-{
-    (void)w;
-    if (g_pkgui.busy)
-        return;
-    for (int i = 0; i < g_pkgui.row_count; i++) {
-        package_t *p = pkg_at(i);
-        if (app_in_rect(mx, my, g_pkgui.btn_rect[i][0], g_pkgui.btn_rect[i][1],
-                    g_pkgui.btn_rect[i][2], g_pkgui.btn_rect[i][3])) {
-            pkgui_start(p->installed ? 2 : 1, i);
-            return;
-        }
-        if (app_in_rect(mx, my, g_pkgui.row_rect[i][0], g_pkgui.row_rect[i][1],
-                    g_pkgui.row_rect[i][2], g_pkgui.row_rect[i][3])) {
-            g_pkgui.selected = i;
-            if (p->installed && p->app == APP_BROWSER && g_mouse.double_click)
-                ui_open_app(p->app);
-            g_ui.dirty = true;
-            return;
-        }
-    }
-}
+#define PKGUI_MS 900   /* used by the browser install overlay */
 
 /* ---------------------------------------------------------------- */
 /* browser                                                           */
@@ -1308,7 +1086,7 @@ static void br_draw_page(int x, int y, int w, int h)
                  "Сеть не поддерживается: это демонстрационный браузер, а не Mozilla Firefox.");
     } else if (g_br.page == BR_ABOUT) {
         gfx_text(UI_F22B, x, y, g_theme.retro ? 0x000000 : g_theme.win_fg, "О браузере");
-        gfx_text(UI_F13, x, y + 42, g_theme.win_dim, "XTX Browser 0.2 · демо");
+        gfx_text(UI_F13, x, y + 42, g_theme.win_dim, "XTX Browser 1.0 · демо");
         const char *text =
             "Это учебный браузер с локальными страницами xtx://. Он не является "
             "Mozilla Firefox и не содержит сетевого стека. Настоящий Firefox требует "
@@ -1322,17 +1100,29 @@ static void br_draw_page(int x, int y, int w, int h)
         wrap_text(UI_F13, x, y + 46, w - 40, g_theme.win_fg,
                   n && n->content ? n->content : "readme.md не найден", 18);
     } else if (g_br.page == BR_PKG) {
-        gfx_text(UI_F22B, x, y, g_theme.retro ? 0x000000 : g_theme.win_fg, "Пакеты");
-        int ly = y + 46;
+        gfx_text(UI_F22B, x, y, g_theme.retro ? 0x000000 : g_theme.win_fg,
+                 "Пакеты XTXOS");
+        char hdr[160];
+        ksnprintf(hdr, sizeof(hdr),
+                  "Установлено %d из %d · обновлений %d · репозитории main + extra",
+                  pkg_installed_count(), pkg_count(), pkg_upgradable_count());
+        gfx_text(UI_F13, x, y + 34, g_theme.win_dim, hdr);
+        int ly = y + 66;
         for (int i = 0; i < pkg_count(); i++) {
             package_t *p = pkg_at(i);
+            const char *state = pkg_upgradable(p) ? "доступно обновление" :
+                                (p->installed ? "установлен" : "не установлен");
+            uint32_t color = pkg_upgradable(p) ? 0xE5A50A :
+                             (p->installed ? 0x30D158 : g_theme.win_dim);
             char line[160];
-            ksnprintf(line, sizeof(line), "%s %s — %s", p->name, p->version,
-                      p->installed ? "установлен" : "не установлен");
-            gfx_text(UI_F13, x, ly, g_theme.win_fg, line);
-            ly += 26;
+            ksnprintf(line, sizeof(line), "%-14s %-8s  %s", p->name,
+                      p->installed && p->installed_version ? p->installed_version
+                                                           : p->version, state);
+            gfx_text(UI_F13, x, ly, color, line);
+            ly += 24;
         }
-        gfx_text(UI_F13, x, ly + 10, g_theme.win_dim, "Управление: pkg install firefox");
+        gfx_text(UI_F13, x, ly + 12, g_theme.win_dim,
+                 "Управление: pkg install firefox · apt install git · pkg upgrade");
     } else {
         gfx_text(UI_F22B, x, y, g_theme.retro ? 0x000000 : g_theme.win_fg,
                  "Страница недоступна");
@@ -1545,9 +1335,22 @@ void app_open(int app, ui_window_t *w)
         break;
     case APP_PKG:
         strcpy(w->title, "Пакеты");
+        pkg_app_open();
         break;
     case APP_BROWSER:
         strcpy(w->title, "Firefox — XTX Browser");
+        break;
+    case APP_EDITOR:
+        strcpy(w->title, "Текстовый редактор");
+        extra_open(APP_EDITOR, w);
+        break;
+    case APP_CALENDAR:
+        strcpy(w->title, "Календарь");
+        extra_open(APP_CALENDAR, w);
+        break;
+    case APP_UPDATE:
+        strcpy(w->title, "Центр обновлений");
+        extra_open(APP_UPDATE, w);
         break;
     default:
         strcpy(w->title, "Окно");
@@ -1579,10 +1382,10 @@ bool app_tick(int app, ui_window_t *w)
 {
     (void)w;
     if (app == APP_PKG)
-        return pkgui_tick();
+        return pkg_app_tick();
     if (app == APP_BROWSER)
         return browser_tick();
-    return false;
+    return extra_tick(app);
 }
 
 void app_draw(int app, ui_window_t *w)
@@ -1593,8 +1396,11 @@ void app_draw(int app, ui_window_t *w)
     case APP_CALC: calc_draw(w); break;
     case APP_SETTINGS: settings_draw(w); break;
     case APP_ABOUT: about_draw(w); break;
-    case APP_PKG: pkg_draw(w); break;
+    case APP_PKG: pkg_app_draw(w); break;
     case APP_BROWSER: browser_draw(w); break;
+    case APP_EDITOR:
+    case APP_CALENDAR:
+    case APP_UPDATE: extra_draw(app, w); break;
     default: break;
     }
 }
@@ -1605,9 +1411,12 @@ void app_click(int app, ui_window_t *w, int mx, int my, bool dbl)
     case APP_FILES: files_click(w, mx, my, dbl); break;
     case APP_CALC: calc_click(w, mx, my); break;
     case APP_SETTINGS: settings_click(w, mx, my); break;
-    case APP_PKG: pkg_click(w, mx, my); break;
+    case APP_PKG: pkg_app_click(w, mx, my); break;
     case APP_BROWSER: browser_click(w, mx, my); break;
     case APP_TERM: g_ui.dirty = true; break;
+    case APP_EDITOR:
+    case APP_CALENDAR:
+    case APP_UPDATE: extra_click(app, w, mx, my); break;
     default: break;
     }
 }
@@ -1618,7 +1427,11 @@ void app_key(int app, ui_window_t *w, key_event_t *ev)
     case APP_FILES: files_key(w, ev); break;
     case APP_TERM: term_key(w, ev); break;
     case APP_CALC: calc_key(ev); break;
+    case APP_PKG: pkg_app_key(ev); break;
     case APP_BROWSER: browser_key(ev); break;
+    case APP_EDITOR:
+    case APP_CALENDAR:
+    case APP_UPDATE: extra_key(app, w, ev); break;
     default: break;
     }
 }

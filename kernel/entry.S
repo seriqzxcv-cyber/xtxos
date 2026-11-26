@@ -8,7 +8,7 @@
 _start:
     cli
     movl    (%esp), %ebx          /* bootinfo pointer pushed by stage2 */
-    movl    $0x90000, %esp
+    movl    $0x1E0000, %esp   /* 128 КБ стека ниже кучи (0x200000) */
     cld
 
     /* zero .bss */

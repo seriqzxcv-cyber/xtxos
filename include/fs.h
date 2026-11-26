@@ -26,4 +26,9 @@ fs_node_t *fs_create(fs_node_t *parent, const char *name, bool dir,
 bool fs_write(fs_node_t *node, const char *content);
 bool fs_remove(fs_node_t *node);
 
+/* path helpers used by the package manager and install scripts */
+fs_node_t *fs_mkdir_p(const char *path);
+fs_node_t *fs_write_file(const char *path, const char *content);
+bool fs_append(fs_node_t *node, const char *text);
+
 #endif

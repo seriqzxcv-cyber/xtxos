@@ -25,6 +25,9 @@ enum {
     APP_ABOUT,
     APP_PKG,
     APP_BROWSER,
+    APP_EDITOR,
+    APP_CALENDAR,
+    APP_UPDATE,
     APP_COUNT,
     APP_TRASH = 90,
 };
@@ -124,6 +127,20 @@ void app_resize(int app, ui_window_t *w);
 /* Returns true when the app still needs to be redrawn on the next frame. */
 bool app_tick(int app, ui_window_t *w);
 void ui_open_app(int app);
+
+/* packages app (ui/pkg_app.c) */
+void pkg_app_open(void);
+void pkg_app_draw(ui_window_t *w);
+void pkg_app_click(ui_window_t *w, int mx, int my);
+void pkg_app_key(key_event_t *ev);
+bool pkg_app_tick(void);
+
+/* extra apps (ui/apps_extra.c): editor, calendar, update center */
+void extra_open(int app, ui_window_t *w);
+void extra_draw(int app, ui_window_t *w);
+void extra_click(int app, ui_window_t *w, int mx, int my);
+void extra_key(int app, ui_window_t *w, key_event_t *ev);
+bool extra_tick(int app);
 
 static inline int ui_title_h(void) { return g_theme.retro ? 26 : UI_TITLE_H; }
 static inline int ui_taskbar_h(void) { return g_theme.retro ? 36 : 0; }

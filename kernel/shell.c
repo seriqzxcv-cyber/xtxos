@@ -8,6 +8,7 @@
 #include "heap.h"
 #include "cpuid.h"
 #include "pkg.h"
+#include "version.h"
 #include "ui.h"
 
 typedef struct __attribute__((packed)) e820_entry {
@@ -144,6 +145,10 @@ static void print_help(shell_t *sh)
     console_puts(c, "  clear             очистить экран\n", C_FG, 0);
     console_puts(c, "  echo <текст>      вывести текст\n", C_FG, 0);
     console_puts(c, "  info              сведения о системе\n", C_FG, 0);
+    console_puts(c, "  ver / notes       версия и заметки выпуска 1.0\n", C_FG, 0);
+    console_puts(c, "  update            проверить и установить обновления\n", C_FG, 0);
+    console_puts(c, "  tree              дерево RAM-файловой системы\n", C_FG, 0);
+    console_puts(c, "  history           история команд\n", C_FG, 0);
     console_puts(c, "  mem               карта памяти\n", C_FG, 0);
     console_puts(c, "  uptime            время работы\n", C_FG, 0);
     console_puts(c, "  date / time       дата и время\n", C_FG, 0);
@@ -153,7 +158,7 @@ static void print_help(shell_t *sh)
     console_puts(c, "  touch <имя>       создать пустой файл\n", C_FG, 0);
     console_puts(c, "  write <файл> <текст>  записать файл\n", C_FG, 0);
     console_puts(c, "  rm <путь>         удалить файл/пустой каталог\n", C_FG, 0);
-    console_puts(c, "  pkg [list|install|remove|info|search] <имя>  менеджер пакетов\n", C_FG, 0);
+    console_puts(c, "  pkg / apt <команда>  менеджер пакетов (pkg help)\n", C_FG, 0);
     console_puts(c, "  pip [install|uninstall|list] <имя> имитация Python-пакетов\n", C_FG, 0);
     console_puts(c, "  layout            переключить раскладку (Ctrl+Space)\n", C_FG, 0);
     console_puts(c, "  beep              писк спикера\n", C_FG, 0);
@@ -173,6 +178,73 @@ static void print_uptime(shell_t *sh)
         console_printf(sh->con, C_FG, 0, "Время работы: %u мин %u с\n", m, sec);
 }
 
+static void tree_node(console_t *c, fs_node_t *n, int depth)
+{
+    if (!n || depth > 10)
+        return;
+    for (fs_node_t *it = n->first_child; it; it = it->next) {
+        for (int i = 0; i < depth; i++)
+            console_puts(c, "  ", C_DIM, 0);
+        if (it->dir) {
+            console_printf(c, C_BLUE, 0, "%s/\n", it->name);
+            tree_node(c, it, depth + 1);
+        } else {
+            console_printf(c, C_FG, 0, "%s (%u B)\n", it->name, it->size);
+        }
+    }
+}
+
+static void cmd_tree(shell_t *sh)
+{
+    console_puts(sh->con, "\nДерево RAM-файловой системы:\n", C_YELLOW, 0);
+    tree_node(sh->con, fs_root(), 0);
+}
+
+static void cmd_history(shell_t *sh)
+{
+    console_t *c = sh->con;
+    if (sh->hist_count == 0) {
+        console_puts(c, "История команд пуста.\n", C_DIM, 0);
+        return;
+    }
+    int total = sh->hist_count;
+    int start = total > 24 ? total - 24 : 0;
+    console_printf(c, C_YELLOW, 0, "\nИстория команд (%d):\n", total);
+    for (int i = start; i < total; i++) {
+        int slot = i % 24;
+        char utf[1024];
+        int n = 0;
+        for (int k = 0; k < sh->hist_len[slot] && n < 1000; k++)
+            n += utf8_encode(sh->hist[slot][k], utf + n);
+        utf[n] = 0;
+        console_printf(c, C_DIM, 0, "%4d  %s\n", i + 1, utf);
+    }
+}
+
+static void cmd_ver(shell_t *sh)
+{
+    console_t *c = sh->con;
+    console_printf(c, C_YELLOW, 0, "\nXTXOS %s\n", XTX_VERSION);
+    console_printf(c, C_FG, 0, "  Сборка:     %s\n", XTX_BUILD_DATE);
+    console_printf(c, C_FG, 0, "  Ядро:       32-bit x86, плоская модель, без libc\n");
+    console_printf(c, C_FG, 0, "  Пакеты:     %d установлено из %d\n",
+                   pkg_installed_count(), pkg_count());
+    console_printf(c, C_DIM, 0, "  Заметки:    notes\n");
+}
+
+static void cmd_update(shell_t *sh)
+{
+    console_t *c = sh->con;
+    char msg[4096], msg2[2048];
+    console_puts(c, "\nПроверка обновлений XTXOS…\n", C_YELLOW, 0);
+    pkg_update_repos(msg, sizeof(msg));
+    console_puts(c, msg, C_FG, 0);
+    pkg_upgrade(msg2, sizeof(msg2));
+    console_puts(c, msg2, C_FG, 0);
+    console_printf(c, C_GREEN, 0,
+                   "Система актуальна: XTXOS %s\n", XTX_VERSION);
+}
+
 static void cmd_info(shell_t *sh)
 {
     char brand[64] = "", vendor[16] = "";
@@ -182,7 +254,7 @@ static void cmd_info(shell_t *sh)
         strcpy(brand, "XTX Virtual CPU");
 
     console_t *c = sh->con;
-    console_printf(c, C_YELLOW, 0, "\nXTXOS 0.2\n");
+    console_printf(c, C_YELLOW, 0, "\nXTXOS 1.0\n");
     console_printf(c, C_FG, 0, "  Ядро:        32-bit x86, плоская модель, без libc\n");
     console_printf(c, C_FG, 0, "  Процессор:   %s (%s)\n", brand, vendor);
     console_printf(c, C_FG, 0, "  Экран:       %ux%u, %u bpp, VBE 0x%x\n",
@@ -373,71 +445,447 @@ static void cmd_write(shell_t *sh, const char *path, const char *text)
         console_printf(sh->con, C_RED, 0, "write: не удалось создать «%s»\n", path);
 }
 
+static bool ci_contains(const char *hay, const char *needle)
+{
+    if (!needle || !*needle)
+        return true;
+    for (; *hay; hay++) {
+        const char *h = hay, *n = needle;
+        while (*h && *n) {
+            char a = *h, b = *n;
+            if (a >= 'A' && a <= 'Z')
+                a = (char)(a + 32);
+            if (b >= 'A' && b <= 'Z')
+                b = (char)(b + 32);
+            if (a != b)
+                break;
+            h++;
+            n++;
+        }
+        if (!*n)
+            return true;
+    }
+    return false;
+}
+
+static void dep_name_of(const char *dep, char *out, size_t cap)
+{
+    size_t n = 0;
+    while (*dep == ' ')
+        dep++;
+    while (*dep && *dep != '<' && *dep != '>' && *dep != '=' && *dep != ' ' &&
+           n + 1 < cap)
+        out[n++] = *dep++;
+    out[n] = 0;
+}
+
+static void pkg_list(shell_t *sh, int mode)
+{
+    console_t *c = sh->con;
+    int shown = 0;
+
+    console_puts(c, "\n", C_FG, 0);
+    console_printf(c, C_YELLOW, 0, "Пакеты XTXOS · репозитории main и extra\n");
+    for (int i = 0; i < pkg_count(); i++) {
+        package_t *p = pkg_at(i);
+        if (mode == 1 && !p->installed)
+            continue;
+        if (mode == 2 && !pkg_upgradable(p))
+            continue;
+        if (mode == 3 && p->installed)
+            continue;
+
+        const char *marker = !p->installed ? "   " :
+                             (pkg_upgradable(p) ? "обн" : "уст");
+        uint32_t color = !p->installed ? C_DIM :
+                         (pkg_upgradable(p) ? C_YELLOW : C_GREEN);
+        console_printf(c, color, 0, "  [%s] %-14s %-8s %-5s ", marker, p->name,
+                       p->installed ? p->installed_version : p->version, p->repo);
+        console_printf(c, C_FG, 0, "%s\n", p->summary);
+        if (pkg_upgradable(p))
+            console_printf(c, C_YELLOW, 0, "             обновление: %s → %s\n",
+                           p->installed_version, p->version);
+        shown++;
+    }
+    if (!shown)
+        console_puts(c, "  (в этой выборке нет пакетов)\n", C_DIM, 0);
+
+    console_printf(c, C_DIM, 0,
+                   "\nУстановлено %d из %d · доступно обновлений: %d\n",
+                   pkg_installed_count(), pkg_count(), pkg_upgradable_count());
+    console_puts(c, "Установка: pkg install <имя> · поиск: pkg search <текст>\n",
+                 C_DIM, 0);
+}
+
+static void pkg_search(shell_t *sh, const char *term)
+{
+    console_t *c = sh->con;
+    int found = 0;
+    console_printf(c, C_YELLOW, 0, "\nПоиск: %s\n", term);
+    for (int i = 0; i < pkg_count(); i++) {
+        package_t *p = pkg_at(i);
+        if (!ci_contains(p->name, term) && !ci_contains(p->summary, term) &&
+            !ci_contains(p->description, term))
+            continue;
+        const char *marker = !p->installed ? "   " :
+                             (pkg_upgradable(p) ? "обн" : "уст");
+        uint32_t color = !p->installed ? C_DIM :
+                         (pkg_upgradable(p) ? C_YELLOW : C_GREEN);
+        console_printf(c, color, 0, "  [%s] %-14s %-8s ", marker, p->name,
+                       p->installed ? p->installed_version : p->version);
+        console_printf(c, C_FG, 0, "%s\n", p->summary);
+        found++;
+    }
+    if (!found)
+        console_printf(c, C_DIM, 0, "  По запросу «%s» ничего не найдено.\n", term);
+}
+
+static void pkg_info(shell_t *sh, package_t *p)
+{
+    console_t *c = sh->con;
+    console_printf(c, C_YELLOW, 0, "\n%s %s\n", p->name, p->version);
+    console_printf(c, C_FG, 0, "  %s\n", p->summary);
+    console_printf(c, C_DIM, 0, "  Репозиторий:       %s\n", p->repo);
+    console_printf(c, C_DIM, 0, "  Сопровождающий:    %s\n", p->maintainer);
+    console_printf(c, C_DIM, 0,
+                   "  Размер:            %u КБ (загрузка %u КБ, файлов %u)\n",
+                   p->size_kb, p->download_kb, p->file_count);
+    console_printf(c, C_DIM, 0, "  Контрольная сумма: 0x%08x\n", pkg_checksum(p));
+
+    if (!p->installed)
+        console_puts(c, "  Статус:            не установлен\n", C_DIM, 0);
+    else if (pkg_upgradable(p))
+        console_printf(c, C_YELLOW, 0,
+                       "  Статус:            установлен %s, доступно обновление\n",
+                       p->installed_version);
+    else
+        console_printf(c, C_GREEN, 0, "  Статус:            установлен %s\n",
+                       p->installed_version);
+
+    if (p->dep_count) {
+        console_puts(c, "  Зависимости:       ", C_DIM, 0);
+        for (int i = 0; i < p->dep_count; i++)
+            console_printf(c, C_FG, 0, "%s%s", i ? ", " : "", p->deps[i]);
+        console_putc(c, '\n', C_DIM, 0);
+        for (int i = 0; i < p->dep_count; i++) {
+            char dn[32];
+            dep_name_of(p->deps[i], dn, sizeof(dn));
+            package_t *d = pkg_find(dn);
+            if (d)
+                console_printf(c, d->installed ? C_GREEN : C_DIM, 0,
+                               "      %s — %s\n", d->name,
+                               d->installed ? d->installed_version
+                                            : "не установлен");
+        }
+    } else {
+        console_puts(c, "  Зависимости:       нет\n", C_DIM, 0);
+    }
+
+    if (p->conflict_count) {
+        console_puts(c, "  Конфликты:         ", C_DIM, 0);
+        for (int i = 0; i < p->conflict_count; i++)
+            console_printf(c, C_FG, 0, "%s%s", i ? ", " : "", p->conflicts[i]);
+        console_putc(c, '\n', C_DIM, 0);
+    }
+
+    console_printf(c, C_DIM, 0, "  Файлы (%u):\n", p->file_count);
+    for (int i = 0; i < p->file_count; i++)
+        console_printf(c, C_FG, 0, "      %-40s %u B\n", p->files[i].path,
+                       (unsigned)strlen(p->files[i].content));
+
+    console_puts(c, "  Описание:\n", C_DIM, 0);
+    console_printf(c, C_FG, 0, "    %s\n", p->description);
+}
+
+static void pkg_files_cmd(shell_t *sh, package_t *p)
+{
+    console_t *c = sh->con;
+    console_printf(c, C_YELLOW, 0, "\nФайлы пакета %s %s (%s):\n", p->name,
+                   p->installed ? p->installed_version : p->version,
+                   p->installed ? "установлен" : "не установлен");
+    for (int i = 0; i < p->file_count; i++) {
+        fs_node_t *n = fs_resolve(fs_root(), p->files[i].path);
+        const char *state = !n ? "нет на диске" :
+                            (n->dir ? "каталог" : "есть на диске");
+        console_printf(c, C_FG, 0, "  %-40s %5u B  %s\n", p->files[i].path,
+                       (unsigned)strlen(p->files[i].content), state);
+    }
+}
+
+static void pkg_depends_cmd(shell_t *sh, package_t *p)
+{
+    console_t *c = sh->con;
+    console_printf(c, C_YELLOW, 0, "\nЗависимости %s %s:\n", p->name, p->version);
+    if (!p->dep_count) {
+        console_puts(c, "  нет\n", C_DIM, 0);
+        return;
+    }
+    for (int i = 0; i < p->dep_count; i++) {
+        char dn[32];
+        dep_name_of(p->deps[i], dn, sizeof(dn));
+        package_t *d = pkg_find(dn);
+        console_printf(c, C_FG, 0, "  %s", p->deps[i]);
+        if (d)
+            console_printf(c, d->installed ? C_GREEN : C_DIM, 0,
+                           "  →  %s %s\n", d->name,
+                           d->installed ? d->installed_version : "не установлен");
+        else
+            console_puts(c, "  →  НЕ НАЙДЕН В РЕПОЗИТОРИИ\n", C_RED, 0);
+    }
+}
+
+static void pkg_rdepends_cmd(shell_t *sh, package_t *p)
+{
+    console_t *c = sh->con;
+    int found = 0;
+    console_printf(c, C_YELLOW, 0, "\nОбратные зависимости %s (кто требует его):\n",
+                   p->name);
+    for (int i = 0; i < pkg_count(); i++) {
+        package_t *q = pkg_at(i);
+        if (q == p)
+            continue;
+        for (int k = 0; k < q->dep_count; k++) {
+            char dn[32];
+            dep_name_of(q->deps[k], dn, sizeof(dn));
+            if (strcmp(dn, p->name) != 0)
+                continue;
+            console_printf(c, q->installed ? C_GREEN : C_DIM, 0,
+                           "  %-14s %-8s %s\n", q->name,
+                           q->installed ? q->installed_version : q->version,
+                           q->installed ? "установлен" : "не установлен");
+            found++;
+            break;
+        }
+    }
+    if (!found)
+        console_puts(c, "  нет\n", C_DIM, 0);
+}
+
 static void cmd_pkg(shell_t *sh, int argc, char **argv)
 {
     console_t *c = sh->con;
-    char msg[512];
-    if (argc < 2 || strcmp(argv[1], "list") == 0) {
-        console_printf(c, C_YELLOW, 0, "\nПакеты XTXOS:\n");
-        for (int i = 0; i < pkg_count(); i++) {
-            package_t *p = pkg_at(i);
-            console_printf(c, p->installed ? C_GREEN : C_FG, 0, "  %-12s %-8s %6u КБ  %s\n",
-                           p->name, p->version, p->size_kb,
-                           p->installed ? "установлен" : "не установлен");
-            console_printf(c, C_DIM, 0, "               %s\n", p->summary);
-        }
-        console_puts(c, "\nУстановить: pkg install firefox\n", C_DIM, 0);
+    char msg[4096];
+    const char *sub = argc >= 2 ? argv[1] : "help";
+
+    if (strcmp(sub, "help") == 0 || strcmp(sub, "--help") == 0 ||
+        strcmp(sub, "-h") == 0) {
+        console_puts(c, "\nМенеджер пакетов XTXOS · синтаксис как у apt\n", C_YELLOW, 0);
+        console_puts(c, "  pkg update                     обновить индексы репозиториев\n", C_FG, 0);
+        console_puts(c, "  pkg list [--installed|--available|--upgradable]\n", C_FG, 0);
+        console_puts(c, "  pkg search <текст>             поиск по имени и описанию\n", C_FG, 0);
+        console_puts(c, "  pkg info <имя>                 сведения о пакете\n", C_FG, 0);
+        console_puts(c, "  pkg install <имя...>           установить (с зависимостями)\n", C_FG, 0);
+        console_puts(c, "  pkg remove <имя...>            удалить пакеты\n", C_FG, 0);
+        console_puts(c, "  pkg upgrade                    обновить установленные\n", C_FG, 0);
+        console_puts(c, "  pkg autoremove                 удалить ненужные зависимости\n", C_FG, 0);
+        console_puts(c, "  pkg files <имя>                файлы пакета\n", C_FG, 0);
+        console_puts(c, "  pkg depends <имя>              прямые зависимости\n", C_FG, 0);
+        console_puts(c, "  pkg rdepends <имя>             обратные зависимости\n", C_FG, 0);
+        console_puts(c, "  pkg verify [имя]               проверить целостность файлов\n", C_FG, 0);
+        console_puts(c, "  pkg fix                        восстановить изменённые файлы\n", C_FG, 0);
+        console_puts(c, "  pkg repo                       репозитории и индексы\n", C_FG, 0);
+        console_puts(c, "  pkg clean                      очистить кэш\n", C_FG, 0);
+        console_puts(c, "  pkg history                    журнал транзакций\n", C_FG, 0);
+        console_puts(c, "  apt / apt-get — синонимы pkg\n", C_DIM, 0);
         return;
     }
-    if (strcmp(argv[1], "install") == 0 || strcmp(argv[1], "add") == 0) {
+
+    if (strcmp(sub, "list") == 0 || strcmp(sub, "ls") == 0) {
+        int mode = 0;
+        if (argc >= 3) {
+            if (strcmp(argv[2], "--installed") == 0 || strcmp(argv[2], "-i") == 0)
+                mode = 1;
+            else if (strcmp(argv[2], "--upgradable") == 0 ||
+                     strcmp(argv[2], "--upgradeable") == 0 ||
+                     strcmp(argv[2], "-u") == 0)
+                mode = 2;
+            else if (strcmp(argv[2], "--available") == 0)
+                mode = 3;
+        }
+        pkg_list(sh, mode);
+        return;
+    }
+    if (strcmp(sub, "installed") == 0) {
+        pkg_list(sh, 1);
+        return;
+    }
+    if (strcmp(sub, "upgradable") == 0 || strcmp(sub, "upgradeable") == 0) {
+        pkg_list(sh, 2);
+        return;
+    }
+    if (strcmp(sub, "available") == 0) {
+        pkg_list(sh, 3);
+        return;
+    }
+    if (strcmp(sub, "search") == 0 || strcmp(sub, "find") == 0) {
+        if (argc < 3) {
+            console_puts(c, "pkg: укажите строку поиска\n", C_RED, 0);
+            return;
+        }
+        pkg_search(sh, argv[2]);
+        return;
+    }
+    if (strcmp(sub, "info") == 0 || strcmp(sub, "show") == 0) {
         if (argc < 3) {
             console_puts(c, "pkg: укажите имя пакета\n", C_RED, 0);
             return;
         }
-        if (pkg_install(argv[2], msg, sizeof(msg))) {
-            console_puts(c, msg, C_FG, 0);
-            package_t *p = pkg_find(argv[2]);
-            if (p && p->app == APP_BROWSER)
-                console_puts(c, "Ярлык Firefox теперь открывает браузер.\n", C_GREEN, 0);
-        } else {
-            console_puts(c, msg, C_RED, 0);
-        }
-        return;
-    }
-    if (strcmp(argv[1], "remove") == 0 || strcmp(argv[1], "rm") == 0) {
-        if (argc < 3) {
-            console_puts(c, "pkg: укажите имя пакета\n", C_RED, 0);
-            return;
-        }
-        if (pkg_remove(argv[2], msg, sizeof(msg)))
-            console_puts(c, msg, C_FG, 0);
-        else
-            console_puts(c, msg, C_RED, 0);
-        return;
-    }
-    if (strcmp(argv[1], "search") == 0 && argc >= 3) {
-        for (int i = 0; i < pkg_count(); i++) {
-            package_t *p = pkg_at(i);
-            if (strstr(p->name, argv[2]) || strstr(p->summary, argv[2]))
-                console_printf(c, C_FG, 0, "  %s %s — %s\n", p->name, p->version, p->summary);
-        }
-        return;
-    }
-    if (strcmp(argv[1], "info") == 0 && argc >= 3) {
         package_t *p = pkg_find(argv[2]);
         if (!p) {
             console_printf(c, C_RED, 0, "pkg: пакет «%s» не найден\n", argv[2]);
             return;
         }
-        console_printf(c, C_YELLOW, 0, "%s %s\n", p->name, p->version);
-        console_printf(c, C_FG, 0, "  %s\n", p->summary);
-        console_printf(c, C_DIM, 0, "  размер: %u КБ\n", p->size_kb);
-        console_printf(c, C_DIM, 0, "  зависимость: %s\n", p->dep ? p->dep : "нет");
-        console_printf(c, p->installed ? C_GREEN : C_DIM, 0, "  статус: %s\n",
-                       p->installed ? "установлен" : "не установлен");
+        pkg_info(sh, p);
         return;
     }
-    console_puts(c, "pkg: команды list, install, remove, info, search\n", C_DIM, 0);
+    if (strcmp(sub, "install") == 0 || strcmp(sub, "add") == 0) {
+        const char *names[8];
+        int n = 0;
+        for (int i = 2; i < argc && n < 8; i++)
+            if (argv[i][0] != '-')
+                names[n++] = argv[i];
+        if (!n) {
+            console_puts(c, "pkg: укажите имя пакета\n", C_RED, 0);
+            return;
+        }
+        if (pkg_install_many(names, n, msg, sizeof(msg)))
+            console_puts(c, msg, C_FG, 0);
+        else
+            console_puts(c, msg, C_RED, 0);
+        return;
+    }
+    if (strcmp(sub, "remove") == 0 || strcmp(sub, "rm") == 0 ||
+        strcmp(sub, "delete") == 0) {
+        const char *names[8];
+        int n = 0;
+        for (int i = 2; i < argc && n < 8; i++)
+            if (argv[i][0] != '-')
+                names[n++] = argv[i];
+        if (!n) {
+            console_puts(c, "pkg: укажите имя пакета\n", C_RED, 0);
+            return;
+        }
+        if (pkg_remove_many(names, n, msg, sizeof(msg)))
+            console_puts(c, msg, C_FG, 0);
+        else
+            console_puts(c, msg, C_RED, 0);
+        return;
+    }
+    if (strcmp(sub, "upgrade") == 0 || strcmp(sub, "dist-upgrade") == 0) {
+        if (pkg_upgrade(msg, sizeof(msg)))
+            console_puts(c, msg, C_FG, 0);
+        else
+            console_puts(c, msg, C_RED, 0);
+        return;
+    }
+    if (strcmp(sub, "update") == 0 || strcmp(sub, "refresh") == 0) {
+        if (pkg_update_repos(msg, sizeof(msg)))
+            console_puts(c, msg, C_FG, 0);
+        else
+            console_puts(c, msg, C_RED, 0);
+        return;
+    }
+    if (strcmp(sub, "autoremove") == 0) {
+        if (pkg_autoremove(msg, sizeof(msg)))
+            console_puts(c, msg, C_FG, 0);
+        else
+            console_puts(c, msg, C_RED, 0);
+        return;
+    }
+    if (strcmp(sub, "verify") == 0 || strcmp(sub, "check") == 0) {
+        bool ok = pkg_verify(argc >= 3 ? argv[2] : NULL, msg, sizeof(msg));
+        console_puts(c, msg, ok ? C_FG : C_RED, 0);
+        return;
+    }
+    if (strcmp(sub, "fix") == 0 || strcmp(sub, "repair") == 0) {
+        if (pkg_fix(msg, sizeof(msg)))
+            console_puts(c, msg, C_FG, 0);
+        else
+            console_puts(c, msg, C_RED, 0);
+        return;
+    }
+    if (strcmp(sub, "files") == 0) {
+        if (argc < 3) {
+            console_puts(c, "pkg: укажите имя пакета\n", C_RED, 0);
+            return;
+        }
+        package_t *p = pkg_find(argv[2]);
+        if (!p) {
+            console_printf(c, C_RED, 0, "pkg: пакет «%s» не найден\n", argv[2]);
+            return;
+        }
+        pkg_files_cmd(sh, p);
+        return;
+    }
+    if (strcmp(sub, "depends") == 0) {
+        if (argc < 3) {
+            console_puts(c, "pkg: укажите имя пакета\n", C_RED, 0);
+            return;
+        }
+        package_t *p = pkg_find(argv[2]);
+        if (!p) {
+            console_printf(c, C_RED, 0, "pkg: пакет «%s» не найден\n", argv[2]);
+            return;
+        }
+        pkg_depends_cmd(sh, p);
+        return;
+    }
+    if (strcmp(sub, "rdepends") == 0 || strcmp(sub, "rsearch") == 0) {
+        if (argc < 3) {
+            console_puts(c, "pkg: укажите имя пакета\n", C_RED, 0);
+            return;
+        }
+        package_t *p = pkg_find(argv[2]);
+        if (!p) {
+            console_printf(c, C_RED, 0, "pkg: пакет «%s» не найден\n", argv[2]);
+            return;
+        }
+        pkg_rdepends_cmd(sh, p);
+        return;
+    }
+    if (strcmp(sub, "repo") == 0 || strcmp(sub, "repos") == 0 ||
+        strcmp(sub, "sources") == 0) {
+        int main_n = 0, extra_n = 0;
+        for (int i = 0; i < pkg_count(); i++)
+            if (strcmp(pkg_at(i)->repo, "main") == 0)
+                main_n++;
+            else
+                extra_n++;
+        console_puts(c, "\nРепозитории XTXOS:\n", C_YELLOW, 0);
+        console_printf(c, C_FG, 0, "  main   http://repo.xtxos.local/xtxos        %d пакетов\n", main_n);
+        console_printf(c, C_FG, 0, "  extra  http://repo.xtxos.local/xtxos-extra  %d пакетов\n", extra_n);
+        console_puts(c, "  Конфигурация: /etc/pkg/repos.conf\n", C_DIM, 0);
+        console_puts(c, "  Индексы:      /var/lib/pkg/lists/{main,extra}\n", C_DIM, 0);
+        return;
+    }
+    if (strcmp(sub, "clean") == 0 || strcmp(sub, "clear-cache") == 0) {
+        fs_node_t *dir = fs_resolve(fs_root(), "/var/cache/pkg");
+        int removed = 0;
+        if (dir && dir->dir) {
+            fs_node_t *n = dir->first_child;
+            while (n) {
+                fs_node_t *next = n->next;
+                if (!n->dir && fs_remove(n))
+                    removed++;
+                n = next;
+            }
+        }
+        console_printf(c, C_FG, 0, "Кэш пакетов очищен. Удалено файлов: %d.\n",
+                       removed);
+        return;
+    }
+    if (strcmp(sub, "history") == 0 || strcmp(sub, "log") == 0) {
+        fs_node_t *n = fs_resolve(fs_root(), "/var/lib/pkg/history.log");
+        if (!n || !n->content || !n->content[0]) {
+            console_puts(c, "Журнал транзакций пуст.\n", C_DIM, 0);
+            return;
+        }
+        console_puts(c, n->content, C_FG, 0);
+        return;
+    }
+
+    console_printf(c, C_RED, 0,
+                   "pkg: неизвестная команда «%s». Введите pkg help.\n", sub);
 }
 
 static void cmd_pip(shell_t *sh, int argc, char **argv)
@@ -533,6 +981,16 @@ static void execute(shell_t *sh, char *utf)
         console_putc(sh->con, '\n', C_FG, 0);
     } else if (strcmp(cmd, "info") == 0) {
         cmd_info(sh);
+    } else if (strcmp(cmd, "ver") == 0 || strcmp(cmd, "version") == 0) {
+        cmd_ver(sh);
+    } else if (strcmp(cmd, "notes") == 0 || strcmp(cmd, "release") == 0) {
+        console_puts(sh->con, xtx_release_notes(), C_FG, 0);
+    } else if (strcmp(cmd, "update") == 0 || strcmp(cmd, "upgrade-all") == 0) {
+        cmd_update(sh);
+    } else if (strcmp(cmd, "tree") == 0) {
+        cmd_tree(sh);
+    } else if (strcmp(cmd, "history") == 0) {
+        cmd_history(sh);
     } else if (strcmp(cmd, "mem") == 0) {
         cmd_mem(sh);
     } else if (strcmp(cmd, "uptime") == 0) {
@@ -567,7 +1025,8 @@ static void execute(shell_t *sh, char *utf)
         next_arg(&p, skip, sizeof(skip));
         next_arg(&p, path, sizeof(path));
         cmd_write(sh, path, p);
-    } else if (strcmp(cmd, "pkg") == 0) {
+    } else if (strcmp(cmd, "pkg") == 0 || strcmp(cmd, "apt") == 0 ||
+               strcmp(cmd, "apt-get") == 0) {
         cmd_pkg(sh, argc, argv);
     } else if (strcmp(cmd, "pip") == 0) {
         cmd_pip(sh, argc, argv);
