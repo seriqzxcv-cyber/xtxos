@@ -116,10 +116,10 @@ void fs_init(void)
          "Она живёт в памяти ядра и доступна из оболочки и приложения «Файлы».\n");
     file(user, ".profile", "# XTXOS user profile\nexport LANG=ru_RU.UTF-8\n");
     file(etc, "os-release",
-         "NAME=\"XTXOS\"\nVERSION=\"1.0\"\nID=xtxos\n"
-         "PRETTY_NAME=\"XTXOS 1.0\"\nHOME_URL=\"https://xtxos.local\"\n");
+         "NAME=\"XTXOS\"\nVERSION=\"0.2\"\nID=xtxos\n"
+         "PRETTY_NAME=\"XTXOS 0.2\"\nHOME_URL=\"https://xtxos.local\"\n");
     file(etc, "hostname", "xtx-book\n");
-    file(system, "version", "XTXOS 1.0\nbuild: custom kernel, no libc\n");
+    file(system, "version", "XTXOS 0.2\nbuild: custom kernel, no libc\n");
     file(system, "kernel.bin", "ELF32 raw kernel image\n");
     (void)find;
 }

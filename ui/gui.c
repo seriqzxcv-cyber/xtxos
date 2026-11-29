@@ -19,10 +19,12 @@ static uint32_t g_last_clock_sec;
 
 static int g_menu_rect[5][4];
 static int g_clock_rect[4];
-static int g_dock_bar_x, g_dock_bar_y = 716, g_dock_step = 56, g_dock_n = 11;
-static int g_dock_apps[11] = {
-    -1, APP_FILES, APP_TERM, APP_CALC, APP_SETTINGS, APP_EDITOR,
-    APP_CALENDAR, APP_PKG, APP_UPDATE, APP_BROWSER, APP_ABOUT
+static int g_snap_side[UI_MAX_WINDOWS]; /* 0 — нет, 1 — слева, 2 — справа */
+
+static int g_dock_bar_x, g_dock_bar_y = 716, g_dock_step = 52, g_dock_n = 12;
+static int g_dock_apps[12] = {
+    -1, APP_FILES, APP_TERM, APP_EDITOR, APP_TASKS, APP_CALC,
+    APP_SETTINGS, APP_PKG, APP_UPDATE, APP_CALENDAR, APP_BROWSER, APP_ABOUT
 };
 static int g_dock_hover = -1;
 
@@ -82,8 +84,8 @@ static const bool g_menu_disabled[5][3] = {
     { false, false, true },
 };
 
-static const int g_def_w[APP_COUNT] = { 860, 760, 340, 860, 500, 920, 940, 780, 640, 780 };
-static const int g_def_h[APP_COUNT] = { 540, 460, 520, 560, 430, 600, 620, 540, 560, 600 };
+static const int g_def_w[APP_COUNT] = { 860, 760, 340, 860, 500, 920, 940, 780, 640, 780, 660 };
+static const int g_def_h[APP_COUNT] = { 540, 460, 520, 560, 430, 600, 620, 540, 560, 600, 520 };
 
 static bool in_rect(int mx, int my, int x, int y, int w, int h)
 {
@@ -308,6 +310,7 @@ static void win_close(int idx)
     if (idx < 0 || idx >= g_ui.count || !g_ui.win[idx].open)
         return;
     app_close(g_ui.win[idx].app, &g_ui.win[idx]);
+    g_snap_side[idx] = 0;
     g_ui.win[idx].open = false;
     g_ui.win[idx].focused = false;
 
@@ -355,6 +358,40 @@ static void win_toggle_max(int idx)
         else
             win_anim_start(w, 0, UI_MENUBAR_H, g_width, g_height - UI_MENUBAR_H);
     }
+    g_ui.dirty = true;
+}
+
+/* Snap the focused window to one half of the screen; pressing the same
+ * shortcut again restores its previous geometry. */
+static void win_snap(int idx, int side)
+{
+    if (idx < 0 || idx >= g_ui.count || !g_ui.win[idx].open)
+        return;
+    ui_window_t *w = &g_ui.win[idx];
+    int tag = side + 1;
+
+    if (g_snap_side[idx] == tag) {
+        g_snap_side[idx] = 0;
+        w->maximized = false;
+        win_anim_start(w, w->rx, w->ry, w->rw, w->rh);
+        g_ui.dirty = true;
+        return;
+    }
+
+    if (g_snap_side[idx] == 0 && !w->maximized) {
+        w->rx = w->x;
+        w->ry = w->y;
+        w->rw = w->w;
+        w->rh = w->h;
+    }
+    w->maximized = false;
+    g_snap_side[idx] = tag;
+
+    int y = g_theme.retro ? 0 : UI_MENUBAR_H;
+    int h = g_height - y - (g_theme.retro ? ui_taskbar_h() : 0);
+    int half = g_width / 2;
+    int x = side == 0 ? 0 : half;
+    win_anim_start(w, x, y, half, h);
     g_ui.dirty = true;
 }
 
@@ -1418,6 +1455,12 @@ static void handle_key(key_event_t *ev)
             return;
         }
     }
+    if (ev->ctrl && ev->alt &&
+        (ev->code == KEY_LEFT || ev->code == KEY_RIGHT)) {
+        if (g_ui.focus >= 0)
+            win_snap(g_ui.focus, ev->code == KEY_LEFT ? 0 : 1);
+        return;
+    }
     if (ev->ctrl && ev->alt) {
         switch (ev->ch) {
         case 't': case 'T': win_open(APP_TERM); return;
@@ -1429,6 +1472,7 @@ static void handle_key(key_event_t *ev)
         case 'e': case 'E': win_open(APP_EDITOR); return;
         case 'k': case 'K': win_open(APP_CALENDAR); return;
         case 'u': case 'U': win_open(APP_UPDATE); return;
+        case 'n': case 'N': win_open(APP_TASKS); return;
         case 'p': case 'P': win_open(APP_PKG); return;
         case 'm': case 'M': g_ui.start_menu = !g_ui.start_menu; g_ui.dirty = true; return;
         case 'z': case 'Z':
@@ -1478,7 +1522,7 @@ void ui_splash(void)
             gfx_fill(px, py, pw, ph, 0xC0C0C0);
             gfx_bevel(px, py, pw, ph, 1);
             gfx_outline(px, py, pw, ph, 0x000000);
-            gfx_text_center(UI_PIXEL_F, cx, py + 34, 0x000000, "XTXOS 1.0");
+            gfx_text_center(UI_PIXEL_F, cx, py + 34, 0x000000, "XTXOS 0.2");
             gfx_text_center(UI_F13, cx, py + 72, 0x000000,
                             "Запуск графической оболочки...");
             gfx_spinner(cx, py + 150, 28, phase, 0x000080);
@@ -1500,7 +1544,7 @@ void ui_splash(void)
 
             gfx_text_center(&font_ui22b, cx, my + mark + 26, 0xF2F5FA, "XTXOS");
             gfx_text_center(&font_ui13, cx, my + mark + 62, 0x8FA3C4,
-                            "1.0  ·  графическая оболочка");
+                            "0.2  ·  графическая оболочка");
             gfx_spinner(cx, my + mark + 126, 30, phase, 0x2F6BFF);
             gfx_text_center(&font_ui13, cx, my + mark + 176, 0x5F7090,
                             "Запуск рабочего стола...");

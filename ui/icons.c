@@ -16,6 +16,7 @@ const char *ui_app_name(int app)
     case APP_EDITOR: return "Текстовый редактор";
     case APP_CALENDAR: return "Календарь";
     case APP_UPDATE: return "Центр обновлений";
+    case APP_TASKS: return "Задачи";
     case APP_TRASH: return "Корзина";
     default: return "Приложения";
     }
@@ -229,6 +230,15 @@ static void ui_icon_retro(int app, int x, int y, int s)
         gfx_circle(cx, cy, s * 3 / 10, 0x000080);
         gfx_text_center(UI_F15B, cx, cy - UI_F15B->cell_h / 2, 0xFFFFFF, "!");
         break;
+    case APP_TASKS:
+        retro_frame(x, y, s, 0xC0C0C0);
+        gfx_fill(x + 5, y + 5, s - 10, s - 10, 0xFFFFFF);
+        for (int i = 0; i < 3; i++) {
+            int ly = y + 9 + i * s / 5;
+            gfx_fill(x + 8, ly, 5, 5, i == 1 ? 0x000080 : 0x808080);
+            gfx_fill(x + 16, ly + 2, s - 26, 1, 0x808080);
+        }
+        break;
     case APP_TRASH:
         gfx_fill(x + s / 4, y + s / 4, s / 2, s * 3 / 5, 0x000000);
         gfx_fill(x + s / 4 + 1, y + s / 4 + 1, s / 2 - 2, s * 3 / 5 - 2, 0xC0C0C0);
@@ -307,6 +317,18 @@ static void draw_update_icon(int cx, int cy, int s)
     gfx_text_center(UI_F15B, cx, cy - s / 12, 0xFFFFFF, "1");
 }
 
+static void draw_tasks_icon(int cx, int cy, int s)
+{
+    int w = s * 70 / 100, h = s * 70 / 100;
+    int x = cx - w / 2, y = cy - h / 2;
+    gfx_round(x, y, w, h, s / 10, 0xFFFFFF);
+    for (int i = 0; i < 3; i++) {
+        int ly = y + h / 6 + i * h / 4;
+        gfx_round(x + w / 8, ly, 6, 6, 2, i == 1 ? 0x30C060 : 0xC4CAD6);
+        gfx_fill(x + w / 4, ly + 1, w / 2, 2, 0xAEB6C6);
+    }
+}
+
 void ui_icon(int app, int x, int y, int s)
 {
     if (g_theme.retro) {
@@ -354,6 +376,10 @@ void ui_icon(int app, int x, int y, int s)
     case APP_UPDATE:
         icon_base(x, y, s, s / 6, 0x3E9BFF, 0x1E6DE8);
         draw_update_icon(cx, cy, s);
+        break;
+    case APP_TASKS:
+        icon_base(x, y, s, s / 6, 0x63B7A8, 0x2E8B76);
+        draw_tasks_icon(cx, cy, s);
         break;
     case APP_TRASH:
         draw_trash(cx, cy, s);

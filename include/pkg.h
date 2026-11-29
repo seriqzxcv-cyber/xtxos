@@ -34,6 +34,7 @@ typedef struct package {
     /* runtime state */
     bool installed;
     bool auto_installed;             /* pulled in as a dependency */
+    bool held;                       /* pinned: not upgraded or removed */
     const char *installed_version;   /* may be older than version */
 } package_t;
 
@@ -58,6 +59,10 @@ bool pkg_remove_many(const char **names, int count, char *msg, size_t msg_size);
 bool pkg_upgrade(char *msg, size_t msg_size);
 bool pkg_autoremove(char *msg, size_t msg_size);
 bool pkg_update_repos(char *msg, size_t msg_size);
+bool pkg_download(const char *name, char *msg, size_t msg_size);
+bool pkg_reinstall(const char *name, char *msg, size_t msg_size);
+bool pkg_hold(const char *name, bool hold, char *msg, size_t msg_size);
+bool pkg_cache_list(char *msg, size_t msg_size);
 bool pkg_verify(const char *name, char *msg, size_t msg_size);
 bool pkg_fix(char *msg, size_t msg_size);
 

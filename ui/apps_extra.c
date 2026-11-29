@@ -8,7 +8,7 @@
 #include "version.h"
 
 /*
- * New applications of XTXOS 1.0:
+ * New applications of XTXOS 0.2:
  *   APP_EDITOR    — small text editor for the RAM filesystem
  *   APP_CALENDAR  — month view with selection and today marker
  *   APP_UPDATE    — update center with release notes and pkg integration
@@ -71,6 +71,9 @@ typedef struct editor_state {
     int len, pos;
     char path[96];
     char status[128];
+    char search[64];
+    int search_len;
+    bool searching;
     int save_rect[4], new_rect[4];
     int row_rect[ED_FILES][4];
 } editor_state_t;
@@ -120,8 +123,11 @@ static void ed_rescan(void)
 void ed_open(void)
 {
     g_ed.selected = 0;
+    g_ed.search[0] = 0;
+    g_ed.search_len = 0;
+    g_ed.searching = false;
     ed_rescan();
-    strcpy(g_ed.status, "Выберите файл слева. Ctrl+S — сохранить, Enter — новая строка.");
+    strcpy(g_ed.status, "Выберите файл слева. Ctrl+S — сохранить, Ctrl+F — поиск.");
     g_ui.dirty = true;
 }
 
@@ -220,6 +226,8 @@ static void ed_draw(ui_window_t *w)
         }
     }
 
+    int gutter = 38;
+    int text_x = tx + gutter;
     const char *p = g_ed.text;
     int cur_line = 0;
     gfx_set_clip(tx, text_y - 2, cx + cw - 12, text_y + max_lines * cell);
@@ -232,7 +240,10 @@ static void ed_draw(ui_window_t *w)
         memcpy(linebuf, p, (size_t)len);
         linebuf[len] = 0;
         int ly = text_y + cur_line * cell;
-        gfx_text(UI_F15, tx, ly, fg, linebuf);
+        char num[8];
+        ksnprintf(num, sizeof(num), "%d", cur_line + 1);
+        gfx_text_right(UI_F13, tx + gutter - 8, ly + 3, dim, num);
+        gfx_text(UI_F15, text_x, ly, fg, linebuf);
         if (cur_line == line) {
             int cw_cursor = 0;
             for (int i = 0; i < col && i < len; i++) {
@@ -240,7 +251,7 @@ static void ed_draw(ui_window_t *w)
                 cw_cursor += gfx_text_w(UI_F15, u);
             }
             if (((pit_uptime_ms() / 480) & 1) == 0)
-                gfx_fill(tx + cw_cursor, ly, 2, cell - 2,
+                gfx_fill(text_x + cw_cursor, ly, 2, cell - 2,
                          retro ? 0x000080 : g_theme.accent);
         }
         cur_line++;
@@ -279,7 +290,14 @@ static void ed_draw(ui_window_t *w)
         gfx_text_center(UI_F13, tx + 245, by + 10, fg, "Новый файл");
     }
 
-    gfx_text(UI_F13, cx + 18, cy + ch - 22, dim, g_ed.status);
+    if (g_ed.searching) {
+        char prompt[128];
+        ksnprintf(prompt, sizeof(prompt), "Поиск: %s_", g_ed.search);
+        gfx_text(UI_F13, cx + 18, cy + ch - 22,
+                 retro ? 0x000080 : g_theme.accent, prompt);
+    } else {
+        gfx_text(UI_F13, cx + 18, cy + ch - 22, dim, g_ed.status);
+    }
 }
 
 static void ed_click(ui_window_t *w, int mx, int my)
@@ -307,6 +325,70 @@ static void ed_key(key_event_t *ev)
         ed_save();
         return;
     }
+    if (ev->ctrl && (ev->ch == 'n' || ev->ch == 'N')) {
+        ed_new_file();
+        return;
+    }
+    if (ev->ctrl && (ev->ch == 'f' || ev->ch == 'F')) {
+        g_ed.searching = true;
+        g_ed.search[0] = 0;
+        g_ed.search_len = 0;
+        g_ui.dirty = true;
+        return;
+    }
+
+    if (g_ed.searching) {
+        if (ev->code == KEY_ESC || ev->code == 27) {
+            g_ed.searching = false;
+            g_ui.dirty = true;
+            return;
+        }
+        if (ev->code == '\b') {
+            if (g_ed.search_len > 0) {
+                g_ed.search_len--;
+                while (g_ed.search_len > 0 &&
+                       ((uint8_t)g_ed.search[g_ed.search_len] & 0xC0) == 0x80)
+                    g_ed.search_len--;
+                g_ed.search[g_ed.search_len] = 0;
+            }
+            g_ui.dirty = true;
+            return;
+        }
+        if (ev->code == '\n') {
+            g_ed.searching = false;
+            if (g_ed.search[0]) {
+                char *hit = strstr(g_ed.text + g_ed.pos, g_ed.search);
+                bool wrapped = false;
+                if (!hit) {
+                    hit = strstr(g_ed.text, g_ed.search);
+                    wrapped = true;
+                }
+                if (hit) {
+                    g_ed.pos = (int)(hit - g_ed.text) + g_ed.search_len;
+                    ksnprintf(g_ed.status, sizeof(g_ed.status),
+                              "Найдено: %s%s", g_ed.search,
+                              wrapped ? " (с начала файла)" : "");
+                } else {
+                    ksnprintf(g_ed.status, sizeof(g_ed.status),
+                              "Не найдено: %s", g_ed.search);
+                }
+            }
+            g_ui.dirty = true;
+            return;
+        }
+        if (ev->ch >= 32 && ev->ch < 0x10000) {
+            char u[8];
+            int n = utf8_encode(ev->ch, u);
+            if (g_ed.search_len + n < (int)sizeof(g_ed.search) - 1) {
+                memcpy(g_ed.search + g_ed.search_len, u, (size_t)n);
+                g_ed.search_len += n;
+                g_ed.search[g_ed.search_len] = 0;
+                g_ui.dirty = true;
+            }
+        }
+        return;
+    }
+
     if (ev->code == KEY_ESC || ev->code == 27)
         return;
 
@@ -623,7 +705,7 @@ typedef struct upd_state {
     uint32_t t0;
     int mode;                    /* 1 — check, 2 — install */
     char status[1024];
-    int check_rect[4], install_rect[4];
+    int check_rect[4], cache_rect[4], install_rect[4];
 } upd_state_t;
 
 static upd_state_t g_upd;
@@ -633,7 +715,7 @@ void upd_open(void)
     if (!g_upd.status[0])
         strcpy(g_upd.status,
                "Система обновлена. Для проверки репозиториев нажмите «Проверить».\n"
-               "Готово. Текущая версия: XTXOS 1.0.");
+               "Готово. Текущая версия: XTXOS 0.2.");
     g_ui.dirty = true;
 }
 
@@ -654,7 +736,7 @@ bool upd_tick(void)
         strncpy(g_upd.status, msg, sizeof(g_upd.status) - 1);
         g_upd.status[sizeof(g_upd.status) - 1] = 0;
         append_text(g_upd.status, sizeof(g_upd.status),
-                        "Проверка завершена. Система актуальна (XTXOS 1.0).\n");
+                        "Проверка завершена. Система актуальна (XTXOS 0.2).\n");
     } else {
         pkg_update_repos(msg, sizeof(msg));
         char msg2[1024];
@@ -695,7 +777,7 @@ static void upd_draw(ui_window_t *w)
     gfx_text(UI_F13, px + 88, py + 68, 0x30D158, "Установлена последняя версия");
 
     int ny = py + ph + 20;
-    gfx_text(UI_F15B, px, ny, fg, "Что нового в 1.0");
+    gfx_text(UI_F15B, px, ny, fg, "Что нового в 0.2");
     int notes_end = wrap_text_local(UI_F13, px, ny + 26, pw - 8, fg,
                                      xtx_release_notes(), 10);
 
@@ -740,30 +822,39 @@ static void upd_draw(ui_window_t *w)
     int by = cy + ch - 50;
     g_upd.check_rect[0] = px;
     g_upd.check_rect[1] = by;
-    g_upd.check_rect[2] = 180;
+    g_upd.check_rect[2] = 150;
     g_upd.check_rect[3] = 36;
-    g_upd.install_rect[0] = px + 192;
+    g_upd.cache_rect[0] = px + 158;
+    g_upd.cache_rect[1] = by;
+    g_upd.cache_rect[2] = 110;
+    g_upd.cache_rect[3] = 36;
+    g_upd.install_rect[0] = px + 276;
     g_upd.install_rect[1] = by;
     g_upd.install_rect[2] = 220;
     g_upd.install_rect[3] = 36;
-    bool h1 = !g_upd.busy && in_rect(g_mouse.x, g_mouse.y, px, by, 180, 36);
-    bool h2 = !g_upd.busy && in_rect(g_mouse.x, g_mouse.y, px + 192, by, 220, 36);
+    bool h1 = !g_upd.busy && in_rect(g_mouse.x, g_mouse.y, px, by, 150, 36);
+    bool h3 = !g_upd.busy && in_rect(g_mouse.x, g_mouse.y, px + 158, by, 110, 36);
+    bool h2 = !g_upd.busy && in_rect(g_mouse.x, g_mouse.y, px + 276, by, 220, 36);
     if (retro) {
-        gfx_fill(px, by, 180, 36, 0xC0C0C0);
-        gfx_bevel(px, by, 180, 36, h1 ? 0 : 1);
-        gfx_outline(px, by, 180, 36, 0x000000);
-        gfx_fill(px + 192, by, 220, 36, 0xC0C0C0);
-        gfx_bevel(px + 192, by, 220, 36, h2 ? 0 : 1);
-        gfx_outline(px + 192, by, 220, 36, 0x000000);
-        gfx_text_center(UI_F13, px + 90, by + 10, 0x000000, "Проверить");
-        gfx_text_center(UI_F13, px + 302, by + 10, 0x000000, "Установить обновления");
+        gfx_fill(px, by, 150, 36, 0xC0C0C0);
+        gfx_bevel(px, by, 150, 36, h1 ? 0 : 1);
+        gfx_fill(px + 158, by, 110, 36, 0xC0C0C0);
+        gfx_bevel(px + 158, by, 110, 36, h3 ? 0 : 1);
+        gfx_fill(px + 276, by, 220, 36, 0xC0C0C0);
+        gfx_bevel(px + 276, by, 220, 36, h2 ? 0 : 1);
+        gfx_text_center(UI_F13, px + 75, by + 10, 0x000000, "Проверить");
+        gfx_text_center(UI_F13, px + 213, by + 10, 0x000000, "Кэш");
+        gfx_text_center(UI_F13, px + 386, by + 10, 0x000000, "Установить обновления");
     } else {
-        gfx_round(px, by, 180, 36, 9,
+        gfx_round(px, by, 150, 36, 9,
                   h1 ? gfx_blend(g_theme.button_bg, 0xFFFFFF, 30) : g_theme.button_bg);
-        gfx_round(px + 192, by, 220, 36, 9,
+        gfx_round(px + 158, by, 110, 36, 9,
+                  h3 ? gfx_blend(g_theme.button_bg, 0xFFFFFF, 30) : g_theme.button_bg);
+        gfx_round(px + 276, by, 220, 36, 9,
                   h2 ? gfx_blend(accent, 0xFFFFFF, 30) : accent);
-        gfx_text_center(UI_F13, px + 90, by + 10, fg, "Проверить");
-        gfx_text_center(UI_F13, px + 302, by + 10, 0xFFFFFF, "Установить обновления");
+        gfx_text_center(UI_F13, px + 75, by + 10, fg, "Проверить");
+        gfx_text_center(UI_F13, px + 213, by + 10, fg, "Кэш");
+        gfx_text_center(UI_F13, px + 386, by + 10, 0xFFFFFF, "Установить обновления");
     }
 
     if (g_upd.busy) {
@@ -792,6 +883,15 @@ static void upd_click(ui_window_t *w, int mx, int my)
         g_ui.dirty = true;
         return;
     }
+    if (in_rect(mx, my, g_upd.cache_rect[0], g_upd.cache_rect[1],
+                g_upd.cache_rect[2], g_upd.cache_rect[3])) {
+        char msg[1024];
+        pkg_cache_list(msg, sizeof(msg));
+        strncpy(g_upd.status, msg, sizeof(g_upd.status) - 1);
+        g_upd.status[sizeof(g_upd.status) - 1] = 0;
+        g_ui.dirty = true;
+        return;
+    }
     if (in_rect(mx, my, g_upd.install_rect[0], g_upd.install_rect[1],
                 g_upd.install_rect[2], g_upd.install_rect[3])) {
         g_upd.busy = true;
@@ -799,6 +899,291 @@ static void upd_click(ui_window_t *w, int mx, int my)
         g_upd.mode = 2;
         g_upd.status[0] = 0;
         g_ui.dirty = true;
+    }
+}
+
+/* ---------------------------------------------------------------- */
+/* tasks                                                             */
+/* ---------------------------------------------------------------- */
+
+#define TASK_MAX 24
+
+typedef struct tasks_state {
+    char file[96];
+    char lines[TASK_MAX][96];
+    int count, selected;
+    char input[96];
+    int input_len;
+    bool editing;
+    char status[96];
+    int row_rect[TASK_MAX][4];
+    int input_rect[4], add_rect[4], save_rect[4], clear_rect[4];
+} tasks_state_t;
+
+static tasks_state_t g_tasks;
+
+static void tasks_load(void)
+{
+    strcpy(g_tasks.file, "/home/user/задачи.txt");
+    g_tasks.count = 0;
+    fs_node_t *n = fs_resolve(fs_root(), g_tasks.file);
+    if (n && !n->dir && n->content) {
+        const char *p = n->content;
+        while (*p && g_tasks.count < TASK_MAX) {
+            const char *e = strchr(p, '\n');
+            int len = e ? (int)(e - p) : (int)strlen(p);
+            if (len > 90)
+                len = 90;
+            memcpy(g_tasks.lines[g_tasks.count], p, (size_t)len);
+            g_tasks.lines[g_tasks.count][len] = 0;
+            g_tasks.count++;
+            if (!e)
+                break;
+            p = e + 1;
+        }
+    }
+    if (g_tasks.count == 0) {
+        strcpy(g_tasks.lines[0], "[ ] Изучить XTXOS 0.2");
+        strcpy(g_tasks.lines[1], "[x] Установить firefox через pkg");
+        g_tasks.count = 2;
+    }
+    if (g_tasks.selected >= g_tasks.count)
+        g_tasks.selected = 0;
+}
+
+static void tasks_open(void)
+{
+    tasks_load();
+    g_tasks.input[0] = 0;
+    g_tasks.input_len = 0;
+    g_tasks.editing = false;
+    strcpy(g_tasks.status, "Выберите задачу. Space — отметить, Delete — удалить.");
+    g_ui.dirty = true;
+}
+
+static void tasks_save(void)
+{
+    char buf[3072];
+    buf[0] = 0;
+    int pos = 0;
+    for (int i = 0; i < g_tasks.count && pos + 100 < (int)sizeof(buf); i++) {
+        const char *s = g_tasks.lines[i];
+        while (*s && pos + 1 < (int)sizeof(buf))
+            buf[pos++] = *s++;
+        buf[pos++] = '\n';
+    }
+    buf[pos] = 0;
+    if (fs_write_file(g_tasks.file, buf))
+        ksnprintf(g_tasks.status, sizeof(g_tasks.status), "Сохранено: %s", g_tasks.file);
+    else
+        strcpy(g_tasks.status, "Ошибка сохранения задач.");
+    g_ui.dirty = true;
+}
+
+static void tasks_toggle(int index)
+{
+    if (index < 0 || index >= g_tasks.count)
+        return;
+    char *s = g_tasks.lines[index];
+    if (strncmp(s, "[ ]", 3) == 0)
+        s[1] = 'x';
+    else if (strncmp(s, "[x]", 3) == 0)
+        s[1] = ' ';
+    g_tasks.selected = index;
+    g_ui.dirty = true;
+}
+
+static void tasks_add(void)
+{
+    if (g_tasks.input[0] == 0 || g_tasks.count >= TASK_MAX)
+        return;
+    char *dst = g_tasks.lines[g_tasks.count++];
+    ksnprintf(dst, 96, "[ ] %s", g_tasks.input);
+    g_tasks.input[0] = 0;
+    g_tasks.input_len = 0;
+    g_tasks.editing = false;
+    g_tasks.selected = g_tasks.count - 1;
+    ksnprintf(g_tasks.status, sizeof(g_tasks.status), "Добавлено: %s", dst + 4);
+    g_ui.dirty = true;
+}
+
+static void tasks_remove(void)
+{
+    if (g_tasks.selected < 0 || g_tasks.selected >= g_tasks.count)
+        return;
+    for (int i = g_tasks.selected; i < g_tasks.count - 1; i++)
+        memcpy(g_tasks.lines[i], g_tasks.lines[i + 1], 96);
+    g_tasks.count--;
+    if (g_tasks.selected >= g_tasks.count)
+        g_tasks.selected = g_tasks.count - 1;
+    if (g_tasks.selected < 0)
+        g_tasks.selected = 0;
+    strcpy(g_tasks.status, "Задача удалена. Не забудьте сохранить.");
+    g_ui.dirty = true;
+}
+
+static void tasks_draw(ui_window_t *w)
+{
+    int cx = ui_content_x(w), cy = ui_content_y(w);
+    int cw = ui_content_w(w), ch = ui_content_h(w);
+    int retro = g_theme.retro;
+    uint32_t fg = retro ? 0x000000 : g_theme.win_fg;
+    uint32_t dim = retro ? 0x404040 : g_theme.win_dim;
+    uint32_t accent = retro ? 0x000080 : g_theme.accent;
+
+    gfx_fill(cx, cy, cw, ch, retro ? 0xC0C0C0 : g_theme.content_bg);
+    gfx_text(UI_F22B, cx + 24, cy + 16, fg, "Задачи");
+    gfx_text(UI_F13, cx + 24, cy + 48, dim,
+             "Простой список дел в /home/user/задачи.txt");
+
+    int y0 = cy + 82;
+    int rh = 30;
+    for (int i = 0; i < g_tasks.count; i++) {
+        int ry = y0 + i * rh;
+        g_tasks.row_rect[i][0] = cx + 20;
+        g_tasks.row_rect[i][1] = ry;
+        g_tasks.row_rect[i][2] = cw - 40;
+        g_tasks.row_rect[i][3] = rh - 4;
+        bool done = strncmp(g_tasks.lines[i], "[x]", 3) == 0;
+        if (i == g_tasks.selected) {
+            if (retro)
+                gfx_fill(cx + 20, ry, cw - 40, rh - 4, 0x000080);
+            else
+                gfx_round(cx + 20, ry, cw - 40, rh - 4, 8, g_theme.active_bg);
+        }
+        uint32_t c = i == g_tasks.selected && retro ? 0xFFFFFF : fg;
+        gfx_fill(cx + 32, ry + 8, 12, 12, retro ? 0xFFFFFF : 0xFFFFFF);
+        gfx_outline(cx + 32, ry + 8, 12, 12, 0x8A94A6);
+        if (done) {
+            gfx_line(cx + 34, ry + 14, cx + 38, ry + 18, accent);
+            gfx_line(cx + 38, ry + 18, cx + 45, ry + 10, accent);
+        }
+        gfx_text(UI_F15, cx + 56, ry + 6, done ? dim : c,
+                 g_tasks.lines[i] + 4);
+    }
+
+    int by = cy + ch - 92;
+    g_tasks.input_rect[0] = cx + 20;
+    g_tasks.input_rect[1] = by;
+    g_tasks.input_rect[2] = cw - 40;
+    g_tasks.input_rect[3] = 32;
+    if (retro) {
+        gfx_fill(cx + 20, by, cw - 40, 32, 0xFFFFFF);
+        gfx_bevel(cx + 20, by, cw - 40, 32, 0);
+        gfx_outline(cx + 20, by, cw - 40, 32, 0x000000);
+    } else {
+        gfx_round(cx + 20, by, cw - 40, 32, 8, g_theme.panel_bg);
+    }
+    char prompt[112];
+    ksnprintf(prompt, sizeof(prompt), "%s%s", g_tasks.input,
+              g_tasks.editing && ((pit_uptime_ms() / 480) & 1) == 0 ? "_" : "");
+    gfx_text(UI_F15, cx + 30, by + 7, g_tasks.input[0] ? fg : dim,
+             g_tasks.input[0] ? prompt : (g_tasks.editing ? "_" : "Новая задача…"));
+
+    int ay = by + 40;
+    g_tasks.add_rect[0] = cx + 20;
+    g_tasks.add_rect[1] = ay;
+    g_tasks.add_rect[2] = 140;
+    g_tasks.add_rect[3] = 32;
+    g_tasks.save_rect[0] = cx + 168;
+    g_tasks.save_rect[1] = ay;
+    g_tasks.save_rect[2] = 130;
+    g_tasks.save_rect[3] = 32;
+    g_tasks.clear_rect[0] = cx + 306;
+    g_tasks.clear_rect[1] = ay;
+    g_tasks.clear_rect[2] = 120;
+    g_tasks.clear_rect[3] = 32;
+    if (retro) {
+        gfx_fill(cx + 20, ay, 140, 32, 0xC0C0C0);
+        gfx_bevel(cx + 20, ay, 140, 32, 1);
+        gfx_fill(cx + 168, ay, 130, 32, 0xC0C0C0);
+        gfx_bevel(cx + 168, ay, 130, 32, 1);
+        gfx_fill(cx + 306, ay, 120, 32, 0xC0C0C0);
+        gfx_bevel(cx + 306, ay, 120, 32, 1);
+        gfx_text_center(UI_F13, cx + 90, ay + 9, 0x000000, "Добавить");
+        gfx_text_center(UI_F13, cx + 233, ay + 9, 0x000000, "Сохранить");
+        gfx_text_center(UI_F13, cx + 366, ay + 9, 0x000000, "Удалить");
+    } else {
+        gfx_round(cx + 20, ay, 140, 32, 8, accent);
+        gfx_round(cx + 168, ay, 130, 32, 8, g_theme.button_bg);
+        gfx_round(cx + 306, ay, 120, 32, 8, g_theme.button_bg);
+        gfx_text_center(UI_F13, cx + 90, ay + 9, 0xFFFFFF, "Добавить");
+        gfx_text_center(UI_F13, cx + 233, ay + 9, fg, "Сохранить");
+        gfx_text_center(UI_F13, cx + 366, ay + 9, fg, "Удалить");
+    }
+    gfx_text(UI_F13, cx + 20, cy + ch - 18, dim, g_tasks.status);
+}
+
+static void tasks_click(ui_window_t *w, int mx, int my)
+{
+    (void)w;
+    for (int i = 0; i < g_tasks.count; i++)
+        if (in_rect(mx, my, g_tasks.row_rect[i][0], g_tasks.row_rect[i][1],
+                    g_tasks.row_rect[i][2], g_tasks.row_rect[i][3])) {
+            tasks_toggle(i);
+            return;
+        }
+    if (in_rect(mx, my, g_tasks.input_rect[0], g_tasks.input_rect[1],
+                g_tasks.input_rect[2], g_tasks.input_rect[3])) {
+        g_tasks.editing = true;
+        g_ui.dirty = true;
+        return;
+    }
+    if (in_rect(mx, my, g_tasks.add_rect[0], g_tasks.add_rect[1],
+                g_tasks.add_rect[2], g_tasks.add_rect[3])) {
+        tasks_add();
+        return;
+    }
+    if (in_rect(mx, my, g_tasks.save_rect[0], g_tasks.save_rect[1],
+                g_tasks.save_rect[2], g_tasks.save_rect[3])) {
+        tasks_save();
+        return;
+    }
+    if (in_rect(mx, my, g_tasks.clear_rect[0], g_tasks.clear_rect[1],
+                g_tasks.clear_rect[2], g_tasks.clear_rect[3])) {
+        tasks_remove();
+    }
+}
+
+static void tasks_key(key_event_t *ev)
+{
+    if (g_tasks.editing) {
+        if (ev->code == '\n') {
+            tasks_add();
+            return;
+        }
+        if (ev->code == KEY_ESC || ev->code == 27) {
+            g_tasks.editing = false;
+            g_ui.dirty = true;
+            return;
+        }
+        if (ev->code == '\b') {
+            if (g_tasks.input_len > 0)
+                g_tasks.input[--g_tasks.input_len] = 0;
+            g_ui.dirty = true;
+            return;
+        }
+        if (ev->ch >= 32 && ev->ch < 127 && g_tasks.input_len < 90) {
+            g_tasks.input[g_tasks.input_len++] = (char)ev->ch;
+            g_tasks.input[g_tasks.input_len] = 0;
+            g_ui.dirty = true;
+        }
+        return;
+    }
+    if (ev->code == KEY_UP || ev->code == KEY_DOWN) {
+        int d = ev->code == KEY_UP ? -1 : 1;
+        g_tasks.selected += d;
+        if (g_tasks.selected < 0)
+            g_tasks.selected = 0;
+        if (g_tasks.selected >= g_tasks.count)
+            g_tasks.selected = g_tasks.count - 1;
+        g_ui.dirty = true;
+    } else if (ev->code == ' ' || ev->code == '\n') {
+        tasks_toggle(g_tasks.selected);
+    } else if (ev->code == KEY_DELETE) {
+        tasks_remove();
+    } else if (ev->ctrl && (ev->ch == 's' || ev->ch == 'S')) {
+        tasks_save();
     }
 }
 
@@ -814,6 +1199,8 @@ void extra_open(int app, ui_window_t *w)
         cal_open();
     else if (app == APP_UPDATE)
         upd_open();
+    else if (app == APP_TASKS)
+        tasks_open();
     (void)w;
 }
 
@@ -825,6 +1212,8 @@ void extra_draw(int app, ui_window_t *w)
         cal_draw(w);
     else if (app == APP_UPDATE)
         upd_draw(w);
+    else if (app == APP_TASKS)
+        tasks_draw(w);
 }
 
 void extra_click(int app, ui_window_t *w, int mx, int my)
@@ -835,6 +1224,8 @@ void extra_click(int app, ui_window_t *w, int mx, int my)
         cal_click(w, mx, my);
     else if (app == APP_UPDATE)
         upd_click(w, mx, my);
+    else if (app == APP_TASKS)
+        tasks_click(w, mx, my);
 }
 
 void extra_key(int app, ui_window_t *w, key_event_t *ev)
@@ -844,6 +1235,8 @@ void extra_key(int app, ui_window_t *w, key_event_t *ev)
         ed_key(ev);
     else if (app == APP_CALENDAR)
         cal_key(ev);
+    else if (app == APP_TASKS)
+        tasks_key(ev);
 }
 
 bool extra_tick(int app)

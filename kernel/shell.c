@@ -76,6 +76,67 @@ static void redraw_line(shell_t *sh)
     c->cy = sh->prompt_row;
 }
 
+static const char *const g_shell_commands[] = {
+    "help", "clear", "echo", "info", "ver", "version", "notes", "release",
+    "update", "upgrade-all", "tree", "history", "mem", "uptime", "date", "time",
+    "pwd", "ls", "cd", "cat", "mkdir", "touch", "write", "rm", "pkg", "apt",
+    "apt-get", "pip", "layout", "beep", "theme", "gui", "startx", "reboot",
+    "halt", "poweroff"
+};
+#define SHELL_COMMAND_COUNT ((int)(sizeof(g_shell_commands) / sizeof(g_shell_commands[0])))
+
+static void shell_complete(shell_t *sh)
+{
+    char prefix[64];
+    int n = 0;
+    for (int i = 0; i < sh->len && i < 63; i++) {
+        uint32_t cp = sh->line[i];
+        if (cp == ' ')
+            break;
+        if (cp >= 'A' && cp <= 'Z')
+            cp += 32;
+        prefix[n++] = (char)cp;
+    }
+    prefix[n] = 0;
+    if (n == 0)
+        return;
+
+    const char *match = NULL;
+    int count = 0;
+    for (int i = 0; i < SHELL_COMMAND_COUNT; i++) {
+        const char *cmd = g_shell_commands[i];
+        if (strncmp(cmd, prefix, (size_t)n) != 0)
+            continue;
+        match = cmd;
+        count++;
+        if (count > 1)
+            break;
+    }
+
+    if (count == 1) {
+        const char *s = match;
+        int len = 0;
+        while (*s && len < 255)
+            sh->line[len++] = (uint32_t)*s++;
+        sh->line[len++] = ' ';
+        sh->len = sh->pos = len;
+        redraw_line(sh);
+        return;
+    }
+
+    if (count > 1) {
+        console_t *c = sh->con;
+        console_newline(c);
+        for (int i = 0; i < SHELL_COMMAND_COUNT; i++)
+            if (strncmp(g_shell_commands[i], prefix, (size_t)n) == 0)
+                console_printf(c, C_DIM, 0, "  %s", g_shell_commands[i]);
+        console_putc(c, '\n', C_DIM, 0);
+        c->cx = sh->prompt_cols;
+        c->cy = sh->prompt_row;
+        redraw_line(sh);
+    }
+}
+
 static int max_len(shell_t *sh)
 {
     int m = sh->con->cols - sh->prompt_cols - 1;
@@ -145,7 +206,7 @@ static void print_help(shell_t *sh)
     console_puts(c, "  clear             очистить экран\n", C_FG, 0);
     console_puts(c, "  echo <текст>      вывести текст\n", C_FG, 0);
     console_puts(c, "  info              сведения о системе\n", C_FG, 0);
-    console_puts(c, "  ver / notes       версия и заметки выпуска 1.0\n", C_FG, 0);
+    console_puts(c, "  ver / notes       версия и заметки выпуска 0.2\n", C_FG, 0);
     console_puts(c, "  update            проверить и установить обновления\n", C_FG, 0);
     console_puts(c, "  tree              дерево RAM-файловой системы\n", C_FG, 0);
     console_puts(c, "  history           история команд\n", C_FG, 0);
@@ -164,6 +225,7 @@ static void print_help(shell_t *sh)
     console_puts(c, "  beep              писк спикера\n", C_FG, 0);
     console_puts(c, "  gui               запустить графическую оболочку\n", C_GREEN, 0);
     console_puts(c, "  reboot / halt     перезагрузка / остановка\n", C_FG, 0);
+    console_puts(c, "  Tab               дополнение имени команды\n", C_DIM, 0);
 }
 
 static void print_uptime(shell_t *sh)
@@ -254,7 +316,7 @@ static void cmd_info(shell_t *sh)
         strcpy(brand, "XTX Virtual CPU");
 
     console_t *c = sh->con;
-    console_printf(c, C_YELLOW, 0, "\nXTXOS 1.0\n");
+    console_printf(c, C_YELLOW, 0, "\nXTXOS 0.2\n");
     console_printf(c, C_FG, 0, "  Ядро:        32-bit x86, плоская модель, без libc\n");
     console_printf(c, C_FG, 0, "  Процессор:   %s (%s)\n", brand, vendor);
     console_printf(c, C_FG, 0, "  Экран:       %ux%u, %u bpp, VBE 0x%x\n",
@@ -581,6 +643,10 @@ static void pkg_info(shell_t *sh, package_t *p)
         console_puts(c, "  Зависимости:       нет\n", C_DIM, 0);
     }
 
+    if (p->held)
+        console_puts(c, "  Флаг:              held (обновление и удаление заблокированы)\n",
+                     C_YELLOW, 0);
+
     if (p->conflict_count) {
         console_puts(c, "  Конфликты:         ", C_DIM, 0);
         for (int i = 0; i < p->conflict_count; i++)
@@ -678,6 +744,10 @@ static void cmd_pkg(shell_t *sh, int argc, char **argv)
         console_puts(c, "  pkg remove <имя...>            удалить пакеты\n", C_FG, 0);
         console_puts(c, "  pkg upgrade                    обновить установленные\n", C_FG, 0);
         console_puts(c, "  pkg autoremove                 удалить ненужные зависимости\n", C_FG, 0);
+        console_puts(c, "  pkg download <имя>             загрузить архив в кэш\n", C_FG, 0);
+        console_puts(c, "  pkg reinstall <имя>            переустановить файлы пакета\n", C_FG, 0);
+        console_puts(c, "  pkg hold <имя>                 закрепить версию (unhold — снять)\n", C_FG, 0);
+        console_puts(c, "  pkg cache                      показать кэш пакетов\n", C_FG, 0);
         console_puts(c, "  pkg files <имя>                файлы пакета\n", C_FG, 0);
         console_puts(c, "  pkg depends <имя>              прямые зависимости\n", C_FG, 0);
         console_puts(c, "  pkg rdepends <имя>             обратные зависимости\n", C_FG, 0);
@@ -787,6 +857,46 @@ static void cmd_pkg(shell_t *sh, int argc, char **argv)
     }
     if (strcmp(sub, "autoremove") == 0) {
         if (pkg_autoremove(msg, sizeof(msg)))
+            console_puts(c, msg, C_FG, 0);
+        else
+            console_puts(c, msg, C_RED, 0);
+        return;
+    }
+    if (strcmp(sub, "download") == 0 || strcmp(sub, "fetch") == 0) {
+        if (argc < 3) {
+            console_puts(c, "pkg: укажите имя пакета\n", C_RED, 0);
+            return;
+        }
+        if (pkg_download(argv[2], msg, sizeof(msg)))
+            console_puts(c, msg, C_FG, 0);
+        else
+            console_puts(c, msg, C_RED, 0);
+        return;
+    }
+    if (strcmp(sub, "reinstall") == 0) {
+        if (argc < 3) {
+            console_puts(c, "pkg: укажите имя пакета\n", C_RED, 0);
+            return;
+        }
+        if (pkg_reinstall(argv[2], msg, sizeof(msg)))
+            console_puts(c, msg, C_FG, 0);
+        else
+            console_puts(c, msg, C_RED, 0);
+        return;
+    }
+    if (strcmp(sub, "hold") == 0 || strcmp(sub, "unhold") == 0) {
+        if (argc < 3) {
+            console_puts(c, "pkg: укажите имя пакета\n", C_RED, 0);
+            return;
+        }
+        if (pkg_hold(argv[2], strcmp(sub, "hold") == 0, msg, sizeof(msg)))
+            console_puts(c, msg, C_GREEN, 0);
+        else
+            console_puts(c, msg, C_RED, 0);
+        return;
+    }
+    if (strcmp(sub, "cache") == 0) {
+        if (pkg_cache_list(msg, sizeof(msg)))
             console_puts(c, msg, C_FG, 0);
         else
             console_puts(c, msg, C_RED, 0);
@@ -1148,6 +1258,11 @@ void shell_key(shell_t *sh, key_event_t *ev)
         return;
     default:
         break;
+    }
+
+    if (ev->code == 9) {          /* Tab — complete command name */
+        shell_complete(sh);
+        return;
     }
 
     uint32_t ch = ev->ch;

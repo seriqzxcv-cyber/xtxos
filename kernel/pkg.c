@@ -37,7 +37,7 @@ static package_t g_packages[] = {
             { "/usr/lib/libxtx.so.1",
               "XTXOS base runtime stub\nABI: 1\nсостав: pkg 1.0\n" },
             { "/etc/xtx-release",
-              "XTXOS 1.0\nbase 1.0\n" },
+              "XTXOS 0.2\nbase 1.0\n" },
             { "/usr/share/doc/xtx-base/copyright",
               "XTXOS base system\n(C) 2026 XTX Lab\nЛицензия: учебный демонстрационный код\n" },
         },
@@ -435,10 +435,11 @@ static void write_status_db(void)
         package_t *p = &g_packages[i];
         if (!p->installed)
             continue;
-        msg_append(buf, sizeof(buf), "%s %s %s%s\n", p->name,
+        msg_append(buf, sizeof(buf), "%s %s %s%s%s\n", p->name,
                    p->installed_version ? p->installed_version : p->version,
                    p->auto_installed ? "auto" : "manual",
-                   p->essential ? " essential" : "");
+                   p->essential ? " essential" : "",
+                   p->held ? " held" : "");
     }
     fs_write_file("/var/lib/pkg/status", buf);
 }
@@ -821,6 +822,12 @@ bool pkg_remove_many(const char **names, int count, char *msg, size_t cap)
                       "pkg: %s — essential-пакет, удаление запрещено\n", p->name);
             return false;
         }
+        if (p->held) {
+            ksnprintf(msg, cap,
+                      "pkg: %s защищён (held). Сначала: pkg unhold %s\n",
+                      p->name, p->name);
+            return false;
+        }
         if (!in_list(list, n, p))
             list[n++] = p;
     }
@@ -883,7 +890,7 @@ bool pkg_upgrade(char *msg, size_t cap)
 
     for (int i = 0; i < PKG_COUNT; i++) {
         package_t *p = &g_packages[i];
-        if (!pkg_upgradable(p))
+        if (!pkg_upgradable(p) || p->held)
             continue;
         if (!plan_visit(p, false, msg, cap, 0)) {
             g_plan_count = 0;
@@ -991,6 +998,119 @@ bool pkg_update_repos(char *msg, size_t cap)
     write_repo_index();
     msg_append(msg, cap, "Индексы обновлены: %d пакетов (main: %d, extra: %d).\n",
                PKG_COUNT, main_count, extra_count);
+    return true;
+}
+
+/* ---------------------------------------------------------------- */
+/* cache, download, reinstall, holds                                 */
+/* ---------------------------------------------------------------- */
+
+bool pkg_download(const char *name, char *msg, size_t cap)
+{
+    if (!msg || cap < 64)
+        return false;
+    package_t *p = pkg_find(name);
+    if (!p) {
+        ksnprintf(msg, cap, "pkg: пакет «%s» не найден\n", name ? name : "");
+        return false;
+    }
+
+    msg[0] = 0;
+    msg_append(msg, cap, "Получение: %s %s (%u КБ)…\n",
+               p->name, p->version, p->download_kb);
+
+    char path[96];
+    char content[512];
+    ksnprintf(path, sizeof(path), "/var/cache/pkg/%s-%s.xtpkg",
+              p->name, p->version);
+    ksnprintf(content, sizeof(content),
+              "# XTXOS package archive (учебный формат)\n"
+              "Package: %s\n"
+              "Version: %s\n"
+              "Repository: %s\n"
+              "Size: %u KB\n"
+              "SHA-CRC: 0x%08x\n"
+              "Заметка: реальный архив не нужен — файлы уже встроены в образ.\n",
+              p->name, p->version, p->repo, p->download_kb, pkg_checksum(p));
+
+    if (!fs_write_file(path, content)) {
+        ksnprintf(msg, cap, "pkg: не удалось записать кэш: %s\n", path);
+        return false;
+    }
+    msg_append(msg, cap, "Сохранено в кэш: %s\n", path);
+    msg_append(msg, cap, "Готово. Архив пакета загружен.\n");
+    return true;
+}
+
+bool pkg_reinstall(const char *name, char *msg, size_t cap)
+{
+    if (!msg || cap < 64)
+        return false;
+    package_t *p = pkg_find(name);
+    if (!p || !p->installed) {
+        ksnprintf(msg, cap, "pkg: пакет «%s» не установлен\n",
+                  name ? name : "");
+        return false;
+    }
+
+    msg[0] = 0;
+    msg_append(msg, cap, "Переустановка %s %s …\n", p->name, p->version);
+    if (!install_files(p, msg, cap))
+        return false;
+    msg_append(msg, cap, "  восстановлено файлов: %u\n", p->file_count);
+    msg_append(msg, cap, "Настройка %s %s …\n", p->name, p->version);
+    history_log("reinstall", p);
+    write_status_db();
+    msg_append(msg, cap, "Готово. Пакет %s переустановлен.\n", p->name);
+    return true;
+}
+
+bool pkg_hold(const char *name, bool hold, char *msg, size_t cap)
+{
+    if (!msg || cap < 64)
+        return false;
+    package_t *p = pkg_find(name);
+    if (!p || !p->installed) {
+        ksnprintf(msg, cap, "pkg: пакет «%s» не установлен\n",
+                  name ? name : "");
+        return false;
+    }
+    p->held = hold;
+    write_status_db();
+    ksnprintf(msg, cap, "%s: %s %s\n", hold ? "Удержание установлено"
+                                            : "Удержание снято",
+              p->name, p->version);
+    if (hold)
+        msg_append(msg, cap, "Обновления и удаление этого пакета заблокированы.\n");
+    return true;
+}
+
+bool pkg_cache_list(char *msg, size_t cap)
+{
+    if (!msg || cap < 64)
+        return false;
+    fs_node_t *dir = fs_resolve(fs_root(), "/var/cache/pkg");
+    uint32_t total = 0;
+    int count = 0;
+
+    msg[0] = 0;
+    msg_append(msg, cap, "Кэш пакетов /var/cache/pkg:\n");
+    if (dir && dir->dir) {
+        for (fs_node_t *n = dir->first_child; n; n = n->next) {
+            if (n->dir)
+                continue;
+            char s[32];
+            format_kb(n->size, s, sizeof(s));
+            msg_append(msg, cap, "  %-34s %6u B (%s)\n", n->name, n->size, s);
+            total += n->size;
+            count++;
+        }
+    }
+    if (!count)
+        msg_append(msg, cap, "  (пусто — пополните командой pkg download <имя>)\n");
+    char s[32];
+    format_kb(total, s, sizeof(s));
+    msg_append(msg, cap, "Файлов: %d, суммарно %s.\n", count, s);
     return true;
 }
 
@@ -1195,6 +1315,7 @@ void pkg_init(void)
     for (int i = 0; i < PKG_COUNT; i++) {
         g_packages[i].installed = false;
         g_packages[i].auto_installed = false;
+        g_packages[i].held = false;
         g_packages[i].installed_version = NULL;
     }
     for (int i = 0; i < PIP_COUNT; i++)
