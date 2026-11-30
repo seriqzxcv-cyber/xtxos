@@ -1,8 +1,11 @@
 #include "fs.h"
 #include "string.h"
 #include "heap.h"
+#include "user.h"
 
 #define FS_MAX_NODES 384
+
+static void chown_tree(fs_node_t *n, uint32_t uid, uint16_t mode);
 
 static fs_node_t g_nodes[FS_MAX_NODES];
 static int g_node_count;
@@ -27,6 +30,8 @@ static fs_node_t *make(fs_node_t *parent, const char *name, bool dir, const char
     n->parent = parent;
     n->content = content;
     n->size = content ? (uint32_t)strlen(content) : 0;
+    n->uid = 0;
+    n->mode = dir ? 0755 : 0644;
     if (parent) {
         if (!parent->first_child) {
             parent->first_child = n;
@@ -116,12 +121,22 @@ void fs_init(void)
          "Она живёт в памяти ядра и доступна из оболочки и приложения «Файлы».\n");
     file(user, ".profile", "# XTXOS user profile\nexport LANG=ru_RU.UTF-8\n");
     file(etc, "os-release",
-         "NAME=\"XTXOS\"\nVERSION=\"0.2\"\nID=xtxos\n"
-         "PRETTY_NAME=\"XTXOS 0.2\"\nHOME_URL=\"https://xtxos.local\"\n");
+         "NAME=\"XTXOS\"\nVERSION=\"0.3\"\nID=xtxos\n"
+         "PRETTY_NAME=\"XTXOS 0.3\"\nHOME_URL=\"https://xtxos.local\"\n");
     file(etc, "hostname", "xtx-book\n");
-    file(system, "version", "XTXOS 0.2\nbuild: custom kernel, no libc\n");
+    file(system, "version", "XTXOS 0.3\nbuild: custom kernel, no libc\n");
     file(system, "kernel.bin", "ELF32 raw kernel image\n");
+    chown_tree(user, 1000, 0700);
     (void)find;
+}
+
+static void chown_tree(fs_node_t *n, uint32_t uid, uint16_t mode)
+{
+    if (!n)
+        return;
+    fs_chown(n, uid, mode);
+    for (fs_node_t *c = n->first_child; c; c = c->next)
+        chown_tree(c, uid, mode);
 }
 
 fs_node_t *fs_root(void) { return g_root; }
@@ -381,4 +396,34 @@ bool fs_append(fs_node_t *node, const char *text)
     node->content = buf;
     node->size = (uint32_t)(old + add);
     return true;
+}
+
+void fs_chown(fs_node_t *node, uint32_t uid, uint16_t mode)
+{
+    if (!node)
+        return;
+    node->uid = uid;
+    node->mode = mode;
+}
+
+bool fs_can_read(fs_node_t *node)
+{
+    if (!node)
+        return false;
+    if (user_is_root())
+        return true;
+    if (node->uid == user_current_uid())
+        return (node->mode & 0400) != 0;
+    return (node->mode & 0004) != 0;
+}
+
+bool fs_can_write(fs_node_t *node)
+{
+    if (!node)
+        return false;
+    if (user_is_root())
+        return true;
+    if (node->uid == user_current_uid())
+        return (node->mode & 0200) != 0;
+    return (node->mode & 0002) != 0;
 }

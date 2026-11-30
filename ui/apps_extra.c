@@ -8,7 +8,7 @@
 #include "version.h"
 
 /*
- * New applications of XTXOS 0.2:
+ * New applications of XTXOS 0.3:
  *   APP_EDITOR    — small text editor for the RAM filesystem
  *   APP_CALENDAR  — month view with selection and today marker
  *   APP_UPDATE    — update center with release notes and pkg integration
@@ -715,7 +715,7 @@ void upd_open(void)
     if (!g_upd.status[0])
         strcpy(g_upd.status,
                "Система обновлена. Для проверки репозиториев нажмите «Проверить».\n"
-               "Готово. Текущая версия: XTXOS 0.2.");
+               "Готово. Текущая версия: XTXOS 0.3.");
     g_ui.dirty = true;
 }
 
@@ -736,7 +736,7 @@ bool upd_tick(void)
         strncpy(g_upd.status, msg, sizeof(g_upd.status) - 1);
         g_upd.status[sizeof(g_upd.status) - 1] = 0;
         append_text(g_upd.status, sizeof(g_upd.status),
-                        "Проверка завершена. Система актуальна (XTXOS 0.2).\n");
+                        "Проверка завершена. Система актуальна (XTXOS 0.3).\n");
     } else {
         pkg_update_repos(msg, sizeof(msg));
         char msg2[1024];
@@ -774,10 +774,43 @@ static void upd_draw(ui_window_t *w)
     gfx_text(UI_F22B, px + 88, py + 16, fg, "XTXOS " XTX_VERSION);
     gfx_text(UI_F13, px + 88, py + 48, dim,
              "Сборка " XTX_BUILD_DATE " · 32-bit x86 · ядро без libc");
-    gfx_text(UI_F13, px + 88, py + 68, 0x30D158, "Установлена последняя версия");
+    int pending = pkg_upgradable_count(), held = pkg_held_count();
+    char summary[96];
+    if (pending)
+        ksnprintf(summary, sizeof(summary),
+                  "Доступно обновлений: %d · закреплено: %d", pending, held);
+    else
+        ksnprintf(summary, sizeof(summary),
+                  "Система актуальна · закреплено: %d", held);
+    gfx_text(UI_F13, px + 88, py + 68,
+             pending ? (retro ? 0x800000 : 0xF0C040) : 0x30D158, summary);
 
-    int ny = py + ph + 20;
-    gfx_text(UI_F15B, px, ny, fg, "Что нового в 0.2");
+    int ny = py + ph + 18;
+    if (pending > 0) {
+        gfx_text(UI_F13, px, ny, accent, "Ожидают обновления:");
+        ny += 17;
+        int shown = 0;
+        for (int i = 0; i < pkg_count() && shown < 3; i++) {
+            package_t *p = pkg_at(i);
+            if (!pkg_upgradable(p))
+                continue;
+            char line[96];
+            ksnprintf(line, sizeof(line), "  %-12s %s → %s%s", p->name,
+                      p->installed_version, p->version,
+                      p->held ? " (закреплён)" : "");
+            gfx_text(UI_F13, px, ny, p->held ? dim : fg, line);
+            ny += 16;
+            shown++;
+        }
+        if (pending > shown) {
+            char more[32];
+            ksnprintf(more, sizeof(more), "  и ещё %d", pending - shown);
+            gfx_text(UI_F13, px, ny, dim, more);
+            ny += 16;
+        }
+        ny += 4;
+    }
+    gfx_text(UI_F15B, px, ny, fg, "Что нового в 0.3");
     int notes_end = wrap_text_local(UI_F13, px, ny + 26, pw - 8, fg,
                                      xtx_release_notes(), 10);
 
@@ -943,7 +976,7 @@ static void tasks_load(void)
         }
     }
     if (g_tasks.count == 0) {
-        strcpy(g_tasks.lines[0], "[ ] Изучить XTXOS 0.2");
+        strcpy(g_tasks.lines[0], "[ ] Изучить XTXOS 0.3");
         strcpy(g_tasks.lines[1], "[x] Установить firefox через pkg");
         g_tasks.count = 2;
     }
@@ -1188,6 +1221,498 @@ static void tasks_key(key_event_t *ev)
 }
 
 /* ---------------------------------------------------------------- */
+/* notes                                                            */
+/* ---------------------------------------------------------------- */
+
+#define NOTES_MAX 8
+#define NOTE_LEN 160
+
+typedef struct notes_state {
+    char file[96];
+    char lines[NOTES_MAX][NOTE_LEN];
+    int count, selected;
+    bool editing;
+    char input[NOTE_LEN];
+    int input_len;
+    char status[96];
+    int row_rect[NOTES_MAX][4];
+    int input_rect[4], add_rect[4], del_rect[4];
+} notes_state_t;
+
+static notes_state_t g_notes;
+
+static void notes_save(void)
+{
+    char buf[2048];
+    int pos = 0;
+    buf[0] = 0;
+    for (int i = 0; i < g_notes.count && pos + NOTE_LEN + 2 < (int)sizeof(buf); i++) {
+        const char *s = g_notes.lines[i];
+        while (*s && pos + 1 < (int)sizeof(buf) - 2)
+            buf[pos++] = *s++;
+        buf[pos++] = '\n';
+    }
+    buf[pos] = 0;
+    if (fs_write_file(g_notes.file, buf))
+        ksnprintf(g_notes.status, sizeof(g_notes.status),
+                  "Автосохранение: %s", g_notes.file);
+    else
+        strcpy(g_notes.status, "Не удалось сохранить заметки.");
+}
+
+static void notes_load(void)
+{
+    strcpy(g_notes.file, "/home/user/заметки.txt");
+    g_notes.count = 0;
+    fs_node_t *n = fs_resolve(fs_root(), g_notes.file);
+    if (n && !n->dir && n->content) {
+        const char *p = n->content;
+        while (*p && g_notes.count < NOTES_MAX) {
+            const char *e = strchr(p, '\n');
+            int len = e ? (int)(e - p) : (int)strlen(p);
+            if (len >= NOTE_LEN)
+                len = NOTE_LEN - 1;
+            memcpy(g_notes.lines[g_notes.count], p, (size_t)len);
+            g_notes.lines[g_notes.count][len] = 0;
+            g_notes.count++;
+            if (!e)
+                break;
+            p = e + 1;
+        }
+    }
+    if (g_notes.count == 0) {
+        strcpy(g_notes.lines[0], "Купить кофе и печенье");
+        strcpy(g_notes.lines[1], "Посмотреть notes в консоли");
+        g_notes.count = 2;
+    }
+    g_notes.selected = 0;
+    g_notes.editing = false;
+    g_notes.input[0] = 0;
+    g_notes.input_len = 0;
+    strcpy(g_notes.status, "Enter — изменить, Delete — удалить, Ctrl+S — сохранить.");
+}
+
+static void notes_open(void)
+{
+    notes_load();
+    g_ui.dirty = true;
+}
+
+static void notes_begin_edit(bool append)
+{
+    if (append && g_notes.count >= NOTES_MAX)
+        return;
+    g_notes.editing = true;
+    g_notes.input[0] = 0;
+    g_notes.input_len = 0;
+    if (!append) {
+        int len = strlen(g_notes.lines[g_notes.selected]);
+        if (len >= NOTE_LEN)
+            len = NOTE_LEN - 1;
+        memcpy(g_notes.input, g_notes.lines[g_notes.selected], (size_t)len);
+        g_notes.input[len] = 0;
+        g_notes.input_len = len;
+    }
+    g_ui.dirty = true;
+}
+
+static void notes_commit(void)
+{
+    if (!g_notes.editing)
+        return;
+    int len = strlen(g_notes.input);
+    if (len > 0) {
+        if (g_notes.selected >= g_notes.count)
+            g_notes.selected = g_notes.count++;
+        strcpy(g_notes.lines[g_notes.selected], g_notes.input);
+        notes_save();
+    }
+    g_notes.editing = false;
+    g_ui.dirty = true;
+}
+
+static void notes_remove(void)
+{
+    if (g_notes.selected < 0 || g_notes.selected >= g_notes.count)
+        return;
+    for (int i = g_notes.selected; i < g_notes.count - 1; i++)
+        strcpy(g_notes.lines[i], g_notes.lines[i + 1]);
+    g_notes.count--;
+    if (g_notes.selected >= g_notes.count)
+        g_notes.selected = g_notes.count > 0 ? g_notes.count - 1 : 0;
+    g_notes.editing = false;
+    notes_save();
+}
+
+static void notes_draw(ui_window_t *w)
+{
+    int cx = ui_content_x(w), cy = ui_content_y(w);
+    int cw = ui_content_w(w), ch = ui_content_h(w);
+    int retro = g_theme.retro;
+    uint32_t fg = retro ? 0x000000 : g_theme.win_fg;
+    uint32_t dim = retro ? 0x404040 : g_theme.win_dim;
+    uint32_t accent = retro ? 0x000080 : g_theme.accent;
+
+    gfx_fill(cx, cy, cw, ch, retro ? 0xC0C0C0 : g_theme.content_bg);
+    gfx_text(UI_F22B, cx + 24, cy + 16, fg, "Заметки");
+    gfx_text(UI_F13, cx + 24, cy + 48, dim,
+             "Быстрые записи в /home/user/заметки.txt");
+
+    int y0 = cy + 82, rh = 32;
+    for (int i = 0; i < g_notes.count; i++) {
+        int ry = y0 + i * rh;
+        g_notes.row_rect[i][0] = cx + 20;
+        g_notes.row_rect[i][1] = ry;
+        g_notes.row_rect[i][2] = cw - 40;
+        g_notes.row_rect[i][3] = rh - 4;
+        if (i == g_notes.selected && !g_notes.editing) {
+            if (retro)
+                gfx_fill(cx + 20, ry, cw - 40, rh - 4, 0x000080);
+            else
+                gfx_round(cx + 20, ry, cw - 40, rh - 4, 8, g_theme.active_bg);
+        }
+        uint32_t c = i == g_notes.selected && retro && !g_notes.editing ? 0xFFFFFF : fg;
+        char num[8];
+        ksnprintf(num, sizeof(num), "%d", i + 1);
+        gfx_text_right(UI_F13, cx + 48, ry + 8, dim, num);
+        gfx_text(UI_F15, cx + 60, ry + 6, c, g_notes.lines[i]);
+    }
+
+    int by = cy + ch - 92;
+    g_notes.input_rect[0] = cx + 20;
+    g_notes.input_rect[1] = by;
+    g_notes.input_rect[2] = cw - 40;
+    g_notes.input_rect[3] = 32;
+    if (retro) {
+        gfx_fill(cx + 20, by, cw - 40, 32, 0xFFFFFF);
+        gfx_bevel(cx + 20, by, cw - 40, 32, 0);
+        gfx_outline(cx + 20, by, cw - 40, 32, 0x000000);
+    } else {
+        gfx_round(cx + 20, by, cw - 40, 32, 8, g_theme.panel_bg);
+    }
+    char prompt[NOTE_LEN + 4];
+    if (g_notes.editing)
+        ksnprintf(prompt, sizeof(prompt), "%s%s", g_notes.input,
+                  ((pit_uptime_ms() / 480) & 1) == 0 ? "_" : "");
+    else
+        ksnprintf(prompt, sizeof(prompt), "%s", g_notes.input);
+    gfx_text(UI_F15, cx + 30, by + 7, g_notes.editing ? fg : dim,
+             g_notes.editing ? prompt :
+             (g_notes.count >= NOTES_MAX ? "Лимит заметок достигнут" : "Новая заметка…"));
+
+    int ay = by + 40;
+    g_notes.add_rect[0] = cx + 20;
+    g_notes.add_rect[1] = ay;
+    g_notes.add_rect[2] = 140;
+    g_notes.add_rect[3] = 32;
+    g_notes.del_rect[0] = cx + 168;
+    g_notes.del_rect[1] = ay;
+    g_notes.del_rect[2] = 140;
+    g_notes.del_rect[3] = 32;
+    if (retro) {
+        gfx_fill(cx + 20, ay, 140, 32, 0xC0C0C0);
+        gfx_bevel(cx + 20, ay, 140, 32, 1);
+        gfx_fill(cx + 168, ay, 140, 32, 0xC0C0C0);
+        gfx_bevel(cx + 168, ay, 140, 32, 1);
+        gfx_text_center(UI_F13, cx + 90, ay + 9, 0x000000, "Новая");
+        gfx_text_center(UI_F13, cx + 238, ay + 9, 0x000000, "Удалить");
+    } else {
+        gfx_round(cx + 20, ay, 140, 32, 8, accent);
+        gfx_round(cx + 168, ay, 140, 32, 8, g_theme.button_bg);
+        gfx_text_center(UI_F13, cx + 90, ay + 9, 0xFFFFFF, "Новая");
+        gfx_text_center(UI_F13, cx + 238, ay + 9, fg, "Удалить");
+    }
+    gfx_text(UI_F13, cx + 20, cy + ch - 18, dim, g_notes.status);
+}
+
+static void notes_click(ui_window_t *w, int mx, int my)
+{
+    (void)w;
+    for (int i = 0; i < g_notes.count; i++)
+        if (in_rect(mx, my, g_notes.row_rect[i][0], g_notes.row_rect[i][1],
+                    g_notes.row_rect[i][2], g_notes.row_rect[i][3])) {
+            if (g_notes.editing)
+                notes_commit();
+            g_notes.selected = i;
+            notes_begin_edit(false);
+            return;
+        }
+    if (in_rect(mx, my, g_notes.input_rect[0], g_notes.input_rect[1],
+                g_notes.input_rect[2], g_notes.input_rect[3])) {
+        notes_begin_edit(g_notes.count >= NOTES_MAX ? false : true);
+        return;
+    }
+    if (in_rect(mx, my, g_notes.add_rect[0], g_notes.add_rect[1],
+                g_notes.add_rect[2], g_notes.add_rect[3])) {
+        notes_begin_edit(true);
+        return;
+    }
+    if (in_rect(mx, my, g_notes.del_rect[0], g_notes.del_rect[1],
+                g_notes.del_rect[2], g_notes.del_rect[3]))
+        notes_remove();
+}
+
+static void notes_key(key_event_t *ev)
+{
+    if (g_notes.editing) {
+        if (ev->code == '\n') {
+            notes_commit();
+            return;
+        }
+        if (ev->code == KEY_ESC || ev->code == 27) {
+            g_notes.editing = false;
+            g_ui.dirty = true;
+            return;
+        }
+        if (ev->code == '\b') {
+            if (g_notes.input_len > 0) {
+                g_notes.input_len--;
+                while (g_notes.input_len > 0 &&
+                       ((uint8_t)g_notes.input[g_notes.input_len] & 0xC0) == 0x80)
+                    g_notes.input_len--;
+                g_notes.input[g_notes.input_len] = 0;
+            }
+            g_ui.dirty = true;
+            return;
+        }
+        if (ev->ch >= 32 && ev->ch < 0x10000) {
+            char u[8];
+            int n = utf8_encode(ev->ch, u);
+            if (g_notes.input_len + n < NOTE_LEN - 1) {
+                memcpy(g_notes.input + g_notes.input_len, u, (size_t)n);
+                g_notes.input_len += n;
+                g_notes.input[g_notes.input_len] = 0;
+                g_ui.dirty = true;
+            }
+        }
+        return;
+    }
+    if (ev->ctrl && (ev->ch == 's' || ev->ch == 'S')) {
+        notes_save();
+        g_ui.dirty = true;
+        return;
+    }
+    if (ev->code == KEY_UP || ev->code == KEY_DOWN) {
+        g_notes.selected += ev->code == KEY_UP ? -1 : 1;
+        if (g_notes.selected < 0)
+            g_notes.selected = 0;
+        if (g_notes.selected >= g_notes.count)
+            g_notes.selected = g_notes.count - 1;
+        g_ui.dirty = true;
+    } else if (ev->code == '\n') {
+        notes_begin_edit(false);
+    } else if (ev->code == KEY_DELETE) {
+        notes_remove();
+    }
+}
+
+/* ---------------------------------------------------------------- */
+/* snake                                                            */
+/* ---------------------------------------------------------------- */
+
+#define SNAKE_W 20
+#define SNAKE_H 15
+#define SNAKE_MAX 80
+
+typedef struct snake_state {
+    int body[SNAKE_MAX][2];
+    int len, dir, next_dir;
+    int fx, fy;
+    int score, over;
+    bool started;
+    uint32_t last;
+    int board_rect[4];
+} snake_state_t;
+
+static snake_state_t g_snake;
+
+static void snake_place_food(void)
+{
+    for (int attempt = 0; attempt < 64; attempt++) {
+        uint32_t r = pit_uptime_ms() + (uint32_t)attempt * 7919u;
+        int x = (int)(r % SNAKE_W), y = (int)((r / SNAKE_W) % SNAKE_H);
+        bool used = false;
+        for (int i = 0; i < g_snake.len; i++)
+            if (g_snake.body[i][0] == x && g_snake.body[i][1] == y)
+                used = true;
+        if (!used) {
+            g_snake.fx = x;
+            g_snake.fy = y;
+            return;
+        }
+    }
+    g_snake.fx = SNAKE_W - 1;
+    g_snake.fy = SNAKE_H - 1;
+}
+
+static void snake_reset(void)
+{
+    g_snake.len = 4;
+    g_snake.body[0][0] = 6; g_snake.body[0][1] = 7;
+    g_snake.body[1][0] = 5; g_snake.body[1][1] = 7;
+    g_snake.body[2][0] = 4; g_snake.body[2][1] = 7;
+    g_snake.body[3][0] = 3; g_snake.body[3][1] = 7;
+    g_snake.dir = g_snake.next_dir = 1; /* right */
+    g_snake.score = 0;
+    g_snake.over = 0;
+    g_snake.started = false;
+    g_snake.last = pit_uptime_ms();
+    snake_place_food();
+}
+
+static void snake_open(void)
+{
+    snake_reset();
+    g_ui.dirty = true;
+}
+
+static void snake_step(void)
+{
+    if (g_snake.over)
+        return;
+    g_snake.dir = g_snake.next_dir;
+    int dx[4] = { 0, 1, 0, -1 };
+    int dy[4] = { -1, 0, 1, 0 };
+    int nx = g_snake.body[0][0] + dx[g_snake.dir];
+    int ny = g_snake.body[0][1] + dy[g_snake.dir];
+    if (nx < 0 || ny < 0 || nx >= SNAKE_W || ny >= SNAKE_H) {
+        g_snake.over = 1;
+        return;
+    }
+    for (int i = 0; i < g_snake.len; i++)
+        if (g_snake.body[i][0] == nx && g_snake.body[i][1] == ny) {
+            g_snake.over = 1;
+            return;
+        }
+    bool grow = (nx == g_snake.fx && ny == g_snake.fy);
+    if (grow && g_snake.len < SNAKE_MAX) {
+        int tail = g_snake.len;
+        g_snake.body[tail][0] = g_snake.body[tail - 1][0];
+        g_snake.body[tail][1] = g_snake.body[tail - 1][1];
+    }
+    for (int i = g_snake.len - 1; i > 0; i--) {
+        g_snake.body[i][0] = g_snake.body[i - 1][0];
+        g_snake.body[i][1] = g_snake.body[i - 1][1];
+    }
+    g_snake.body[0][0] = nx;
+    g_snake.body[0][1] = ny;
+    if (grow) {
+        if (g_snake.len < SNAKE_MAX)
+            g_snake.len++;
+        g_snake.score += 10;
+        snake_place_food();
+    }
+}
+
+static bool snake_tick(void)
+{
+    if (g_snake.over || !g_snake.started)
+        return false;
+    if (pit_uptime_ms() - g_snake.last < 170)
+        return false;
+    g_snake.last = pit_uptime_ms();
+    snake_step();
+    g_ui.dirty = true;
+    return true;
+}
+
+static void snake_draw(ui_window_t *w)
+{
+    int cx = ui_content_x(w), cy = ui_content_y(w);
+    int cw = ui_content_w(w), ch = ui_content_h(w);
+    int retro = g_theme.retro;
+    uint32_t fg = retro ? 0x000000 : g_theme.win_fg;
+    uint32_t dim = retro ? 0x404040 : g_theme.win_dim;
+    uint32_t accent = retro ? 0x000080 : g_theme.accent;
+
+    gfx_fill(cx, cy, cw, ch, retro ? 0xC0C0C0 : g_theme.content_bg);
+    gfx_text(UI_F22B, cx + 24, cy + 16, fg, "Змея");
+    char score[48];
+    ksnprintf(score, sizeof(score), "Очки: %d  ·  длина: %d",
+              g_snake.score, g_snake.len);
+    gfx_text(UI_F15, cx + 24, cy + 48, dim, score);
+    gfx_text(UI_F13, cx + cw - 230, cy + 50, dim,
+             "Стрелки — старт/движение · Space — заново");
+
+    int top = cy + 74;
+    int avail_w = cw - 48, avail_h = ch - 116;
+    int cell = avail_w / SNAKE_W;
+    if (avail_h / SNAKE_H < cell)
+        cell = avail_h / SNAKE_H;
+    if (cell < 6)
+        cell = 6;
+    int bw = cell * SNAKE_W, bh = cell * SNAKE_H;
+    int bx = cx + (cw - bw) / 2, by = top;
+    g_snake.board_rect[0] = bx;
+    g_snake.board_rect[1] = by;
+    g_snake.board_rect[2] = bw;
+    g_snake.board_rect[3] = bh;
+    gfx_fill(bx, by, bw, bh, retro ? 0xFFFFFF : 0x0D1B14);
+    if (!retro) {
+        for (int x = 1; x < SNAKE_W; x++)
+            gfx_fill(bx + x * cell, by, 1, bh, 0x14261C);
+        for (int y = 1; y < SNAKE_H; y++)
+            gfx_fill(bx, by + y * cell, bw, 1, 0x14261C);
+    } else {
+        gfx_outline(bx, by, bw, bh, 0x000000);
+    }
+    gfx_fill(bx + g_snake.fx * cell + 1, by + g_snake.fy * cell + 1,
+             cell - 2, cell - 2, 0xF05A5A);
+    for (int i = g_snake.len - 1; i >= 0; i--) {
+        int px = bx + g_snake.body[i][0] * cell;
+        int py = by + g_snake.body[i][1] * cell;
+        uint32_t c = i == 0 ? (retro ? 0x000080 : 0x7BE38F) :
+                    (retro ? 0x008000 : 0x35C46A);
+        gfx_round(px + 1, py + 1, cell - 2, cell - 2, cell / 4, c);
+    }
+    if (g_snake.over) {
+        gfx_fill(bx, by, bw, bh, retro ? 0xC0C0C0 : 0x0D1B14);
+        gfx_fill_a(bx, by, bw, bh, retro ? 0xFFFFFF : 0x000000, 170);
+        gfx_text_center(UI_F22B, bx + bw / 2, by + bh / 2 - 30,
+                        retro ? 0x000000 : 0xFFFFFF, "Игра окончена");
+        char end[64];
+        ksnprintf(end, sizeof(end), "Очки: %d · Space — заново", g_snake.score);
+        gfx_text_center(UI_F15, bx + bw / 2, by + bh / 2 + 8, accent, end);
+    }
+    gfx_text(UI_F13, cx + 24, cy + ch - 16, dim,
+             g_snake.over ? "Нажмите Space, чтобы начать заново" :
+             "Съешьте красную точку — змея станет длиннее.");
+}
+
+static void snake_click(ui_window_t *w, int mx, int my)
+{
+    (void)w;
+    (void)mx;
+    (void)my;
+    if (g_snake.over) {
+        snake_reset();
+        g_ui.dirty = true;
+    }
+}
+
+static void snake_key(key_event_t *ev)
+{
+    if (ev->code == ' ') {
+        snake_reset();
+        g_ui.dirty = true;
+        return;
+    }
+    int dir = -1;
+    if (ev->code == KEY_UP) dir = 0;
+    else if (ev->code == KEY_RIGHT) dir = 1;
+    else if (ev->code == KEY_DOWN) dir = 2;
+    else if (ev->code == KEY_LEFT) dir = 3;
+    if (dir < 0)
+        return;
+    if (!g_snake.started) {
+        g_snake.started = true;
+        g_snake.last = pit_uptime_ms();
+    }
+    if ((dir + 2) % 4 != g_snake.dir)
+        g_snake.next_dir = dir;
+}
+
+/* ---------------------------------------------------------------- */
 /* dispatch                                                          */
 /* ---------------------------------------------------------------- */
 
@@ -1201,6 +1726,10 @@ void extra_open(int app, ui_window_t *w)
         upd_open();
     else if (app == APP_TASKS)
         tasks_open();
+    else if (app == APP_NOTES)
+        notes_open();
+    else if (app == APP_SNAKE)
+        snake_open();
     (void)w;
 }
 
@@ -1214,6 +1743,10 @@ void extra_draw(int app, ui_window_t *w)
         upd_draw(w);
     else if (app == APP_TASKS)
         tasks_draw(w);
+    else if (app == APP_NOTES)
+        notes_draw(w);
+    else if (app == APP_SNAKE)
+        snake_draw(w);
 }
 
 void extra_click(int app, ui_window_t *w, int mx, int my)
@@ -1226,6 +1759,10 @@ void extra_click(int app, ui_window_t *w, int mx, int my)
         upd_click(w, mx, my);
     else if (app == APP_TASKS)
         tasks_click(w, mx, my);
+    else if (app == APP_NOTES)
+        notes_click(w, mx, my);
+    else if (app == APP_SNAKE)
+        snake_click(w, mx, my);
 }
 
 void extra_key(int app, ui_window_t *w, key_event_t *ev)
@@ -1237,11 +1774,17 @@ void extra_key(int app, ui_window_t *w, key_event_t *ev)
         cal_key(ev);
     else if (app == APP_TASKS)
         tasks_key(ev);
+    else if (app == APP_NOTES)
+        notes_key(ev);
+    else if (app == APP_SNAKE)
+        snake_key(ev);
 }
 
 bool extra_tick(int app)
 {
     if (app == APP_UPDATE)
         return upd_tick();
+    if (app == APP_SNAKE)
+        return snake_tick();
     return false;
 }

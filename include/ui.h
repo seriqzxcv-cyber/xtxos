@@ -29,6 +29,8 @@ enum {
     APP_CALENDAR,
     APP_UPDATE,
     APP_TASKS,
+    APP_NOTES,
+    APP_SNAKE,
     APP_COUNT,
     APP_TRASH = 90,
 };

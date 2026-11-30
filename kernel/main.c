@@ -17,6 +17,7 @@
 #include "shell.h"
 #include "fs.h"
 #include "pkg.h"
+#include "user.h"
 #include "cpuid.h"
 #include "string.h"
 #include "version.h"
@@ -99,7 +100,7 @@ static void boot_card_draw(void)
     }
 
     gfx_text_center(&font_ui22b, px + pw / 2, my + mark + 8, 0xE6EDF8, "XTXOS");
-    gfx_text_center(&font_ui13, px + pw / 2, my + mark + 40, 0x8FA3C4, "0.2");
+    gfx_text_center(&font_ui13, px + pw / 2, my + mark + 40, 0x8FA3C4, "0.3");
     gfx_text_center(&font_ui13, g_boot_spin_cx, g_boot_spin_cy + 40, 0x5F7090, "загрузка");
     boot_card_spinner();
 }
@@ -125,13 +126,13 @@ static void boot_post(boot_info_t *bi)
     /* top firmware bar */
     gfx_fill(0, 0, g_width, 34, 0x101A2A);
     gfx_fill(0, 34, g_width, 1, 0x2A3A52);
-    gfx_text(&font_ui15b, 24, 8, 0xE6EDF8, "XTXOS Firmware 0.2  ·  POST");
+    gfx_text(&font_ui15b, 24, 8, 0xE6EDF8, "XTXOS Firmware 0.3  ·  POST");
     gfx_text_right(&font_ui13, g_width - 24, 10, 0x8FA3C4, "DEL — Setup    F12 — Boot Menu");
 
     /* bottom status bar */
     gfx_fill(0, g_height - 34, g_width, 34, 0x101A2A);
     gfx_fill(0, g_height - 35, g_width, 1, 0x2A3A52);
-    gfx_text(&font_ui13, 24, g_height - 24, 0x8FA3C4, "XTXOS BIOS v0.2.0  ·  (C) 2026 XTX Lab");
+    gfx_text(&font_ui13, 24, g_height - 24, 0x8FA3C4, "XTXOS BIOS v0.3.0  ·  (C) 2026 XTX Lab");
     gfx_text_right(&font_ui13, g_width - 24, g_height - 24, 0x5F7090, "Booting from ATA HDD");
 
     boot_card_draw();
@@ -144,7 +145,7 @@ static void boot_post(boot_info_t *bi)
     if (!brand[0])
         strcpy(brand, "XTX Virtual CPU");
 
-    post_text(x, y, "XTXOS BIOS v0.2.0  32-bit x86", 0xD8E2EE);
+    post_text(x, y, "XTXOS BIOS v0.3.0  32-bit x86", 0xD8E2EE);
     y += 26;
     ksnprintf(line, sizeof(line), "CPU: %s", brand);
     post_text(x, y, line, 0xBFD0E4);
@@ -192,7 +193,7 @@ static void boot_post(boot_info_t *bi)
     }
     post_text(x + 330, y, " OK", 0x7EE787);
     y += 30;
-    post_text(x, y, "Starting XTXOS 0.2 ...", 0xF2CC60);
+    post_text(x, y, "Starting XTXOS 0.3 ...", 0xF2CC60);
     gfx_fill(x + 340, y - 2, 10, 20, 0x02060A);
     for (int i = 0; i < 3; i++) {
         gfx_fill(x + 340, y + 2, 9, 14, 0xE6EDF8);
@@ -224,7 +225,7 @@ static void boot_splash(boot_info_t *bi)
     }
 
     gfx_text_center(&font_ui22b, cx, my + mark + 26, 0xF2F5FA, "XTXOS");
-    gfx_text_center(&font_ui13, cx, my + mark + 62, 0x8FA3C4, "0.2  ·  32-bit x86  ·  no libc");
+    gfx_text_center(&font_ui13, cx, my + mark + 62, 0x8FA3C4, "0.3  ·  32-bit x86  ·  no libc");
     char hw[96];
     ksnprintf(hw, sizeof(hw), "%ux%u · VBE 0x%x · %u MB RAM", bi->width, bi->height,
               bi->vbe_mode, total_ram_mb(bi));
@@ -272,7 +273,7 @@ static void draw_header(void)
     gfx_text_center(&font_ui22b, 71, 48, 0xFFFFFF, "X");
 
     gfx_text(&font_ui22b, 110, 46, 0xF2F5FA, "XTXOS");
-    gfx_text(&font_ui13, 112, 78, 0x8FA3C4, "kernel console  ·  v0.2");
+    gfx_text(&font_ui13, 112, 78, 0x8FA3C4, "kernel console  ·  v0.3");
 
     char info[96];
     ksnprintf(info, sizeof(info), "%ux%u  ·  32-bit x86  ·  no libc", g_width, g_height);
@@ -302,7 +303,7 @@ static void draw_header(void)
 static void boot_banner(console_t *c, boot_info_t *bi)
 {
     console_puts(c, "\n", 0, 0);
-    console_puts(c, "  XTXOS 0.2", 0xF2F5FA, 0);
+    console_puts(c, "  XTXOS 0.3", 0xF2F5FA, 0);
     console_puts(c, "  —  ядро загружено, консоль готова\n\n", 0x7D8FAD, 0);
 
     log_tag(c, "OK", C_GREEN);
@@ -334,7 +335,7 @@ static void boot_banner(console_t *c, boot_info_t *bi)
 void kmain(boot_info_t *bi)
 {
     serial_init();
-    serial_puts("\nXTXOS kernel 0.2\n");
+    serial_puts("\nXTXOS kernel 0.3\n");
     serial_printf("bootinfo: magic=%x fb=%x %ux%u pitch=%u bpp=%u mode=%x ksect=%u e820=%u@%x\n",
                   bi->magic, bi->fb_addr, bi->width, bi->height, bi->pitch,
                   bi->bpp, bi->vbe_mode, bi->kernel_sectors, bi->e820_count,
@@ -358,6 +359,7 @@ void kmain(boot_info_t *bi)
     keyboard_init();
     mouse_init();
     fs_init();
+    user_init();
     pkg_init();
 
     sti();

@@ -10,6 +10,7 @@
 #include "pkg.h"
 #include "version.h"
 #include "ui.h"
+#include "user.h"
 
 typedef struct __attribute__((packed)) e820_entry {
     uint64_t base;
@@ -22,7 +23,7 @@ static void prompt_path(shell_t *sh, char *out, size_t size)
 {
     char full[256];
     fs_path(sh->cwd, full, sizeof(full));
-    const char *home = "/home/user";
+    const char *home = user_current()->home;
     size_t hl = strlen(home);
     if (strncmp(full, home, hl) == 0) {
         ksnprintf(out, size, "~%s", full + hl);
@@ -34,16 +35,44 @@ static void prompt_path(shell_t *sh, char *out, size_t size)
 
 void shell_prompt(shell_t *sh)
 {
-    char p[256];
-    prompt_path(sh, p, sizeof(p));
-    console_puts(sh->con, "xtx", C_GREEN, 0);
-    console_puts(sh->con, "@", C_DIM, 0);
-    console_puts(sh->con, "xtxos", C_CYAN, 0);
-    console_puts(sh->con, ":", C_DIM, 0);
-    console_puts(sh->con, p, C_BLUE, 0);
-    console_puts(sh->con, "$ ", C_DIM, 0);
-    sh->prompt_cols = sh->con->cx;
-    sh->prompt_row = sh->con->cy;
+    console_t *c = sh->con;
+    if (sh->secret_mode) {
+        const char *label = "Пароль: ";
+        switch (sh->secret_mode) {
+        case 1:
+            console_printf(c, C_YELLOW, 0, "Пароль для %s: ", sh->secret_name);
+            break;
+        case 2: case 5:
+            label = "Новый пароль: ";
+            break;
+        case 3: case 6:
+            label = "Повторите пароль: ";
+            break;
+        case 4:
+            label = "Текущий пароль: ";
+            break;
+        case 7:
+            label = "Пароль root: ";
+            break;
+        default:
+            break;
+        }
+        if (sh->secret_mode != 1)
+            console_puts(c, label, C_YELLOW, 0);
+    } else {
+        char p[256];
+        prompt_path(sh, p, sizeof(p));
+        bool root = user_is_root();
+        console_puts(c, root ? "root" : user_current()->name,
+                     root ? C_RED : C_GREEN, 0);
+        console_puts(c, "@", C_DIM, 0);
+        console_puts(c, "xtxos", C_CYAN, 0);
+        console_puts(c, ":", C_DIM, 0);
+        console_puts(c, p, C_BLUE, 0);
+        console_puts(c, root ? "# " : "$ ", C_DIM, 0);
+    }
+    sh->prompt_cols = c->cx;
+    sh->prompt_row = c->cy;
     sh->line[0] = 0;
     sh->len = sh->pos = 0;
     sh->hist_view = -1;
@@ -81,15 +110,25 @@ static const char *const g_shell_commands[] = {
     "update", "upgrade-all", "tree", "history", "mem", "uptime", "date", "time",
     "pwd", "ls", "cd", "cat", "mkdir", "touch", "write", "rm", "pkg", "apt",
     "apt-get", "pip", "layout", "beep", "theme", "gui", "startx", "reboot",
-    "halt", "poweroff"
+    "halt", "poweroff", "cuda", "sudo", "whoami", "id", "users", "useradd",
+    "userdel", "passwd", "su", "exit"
 };
 #define SHELL_COMMAND_COUNT ((int)(sizeof(g_shell_commands) / sizeof(g_shell_commands[0])))
 
-static void shell_complete(shell_t *sh)
+static const char *const g_pkg_commands[] = {
+    "update", "list", "search", "info", "install", "remove", "upgrade",
+    "autoremove", "download", "reinstall", "hold", "unhold", "cache",
+    "files", "depends", "rdepends", "verify", "fix", "repo", "clean",
+    "history", "help"
+};
+#define PKG_COMMAND_COUNT ((int)(sizeof(g_pkg_commands) / sizeof(g_pkg_commands[0])))
+
+static void complete_from(shell_t *sh, const char *const *list,
+                          int list_count, int start)
 {
     char prefix[64];
     int n = 0;
-    for (int i = 0; i < sh->len && i < 63; i++) {
+    for (int i = start; i < sh->len && i < start + 63; i++) {
         uint32_t cp = sh->line[i];
         if (cp == ' ')
             break;
@@ -103,8 +142,8 @@ static void shell_complete(shell_t *sh)
 
     const char *match = NULL;
     int count = 0;
-    for (int i = 0; i < SHELL_COMMAND_COUNT; i++) {
-        const char *cmd = g_shell_commands[i];
+    for (int i = 0; i < list_count; i++) {
+        const char *cmd = list[i];
         if (strncmp(cmd, prefix, (size_t)n) != 0)
             continue;
         match = cmd;
@@ -114,8 +153,8 @@ static void shell_complete(shell_t *sh)
     }
 
     if (count == 1) {
+        int len = start;
         const char *s = match;
-        int len = 0;
         while (*s && len < 255)
             sh->line[len++] = (uint32_t)*s++;
         sh->line[len++] = ' ';
@@ -127,14 +166,41 @@ static void shell_complete(shell_t *sh)
     if (count > 1) {
         console_t *c = sh->con;
         console_newline(c);
-        for (int i = 0; i < SHELL_COMMAND_COUNT; i++)
-            if (strncmp(g_shell_commands[i], prefix, (size_t)n) == 0)
-                console_printf(c, C_DIM, 0, "  %s", g_shell_commands[i]);
+        for (int i = 0; i < list_count; i++)
+            if (strncmp(list[i], prefix, (size_t)n) == 0)
+                console_printf(c, C_DIM, 0, "  %s", list[i]);
         console_putc(c, '\n', C_DIM, 0);
         c->cx = sh->prompt_cols;
         c->cy = sh->prompt_row;
         redraw_line(sh);
     }
+}
+
+static void shell_complete(shell_t *sh)
+{
+    int word_end = 0;
+    while (word_end < sh->len && sh->line[word_end] != ' ')
+        word_end++;
+
+    /* Complete pkg/apt subcommands after the command name. */
+    if (word_end < sh->len && sh->pos > word_end) {
+        char cmd[16];
+        int n = word_end < 15 ? word_end : 15;
+        for (int i = 0; i < n; i++) {
+            uint32_t cp = sh->line[i];
+            if (cp >= 'A' && cp <= 'Z')
+                cp += 32;
+            cmd[i] = (char)cp;
+        }
+        cmd[n] = 0;
+        if (strcmp(cmd, "pkg") == 0 || strcmp(cmd, "apt") == 0 ||
+            strcmp(cmd, "apt-get") == 0) {
+            complete_from(sh, g_pkg_commands, PKG_COMMAND_COUNT, word_end + 1);
+            return;
+        }
+    }
+
+    complete_from(sh, g_shell_commands, SHELL_COMMAND_COUNT, 0);
 }
 
 static int max_len(shell_t *sh)
@@ -206,7 +272,7 @@ static void print_help(shell_t *sh)
     console_puts(c, "  clear             очистить экран\n", C_FG, 0);
     console_puts(c, "  echo <текст>      вывести текст\n", C_FG, 0);
     console_puts(c, "  info              сведения о системе\n", C_FG, 0);
-    console_puts(c, "  ver / notes       версия и заметки выпуска 0.2\n", C_FG, 0);
+    console_puts(c, "  ver / notes       версия и заметки выпуска 0.3\n", C_FG, 0);
     console_puts(c, "  update            проверить и установить обновления\n", C_FG, 0);
     console_puts(c, "  tree              дерево RAM-файловой системы\n", C_FG, 0);
     console_puts(c, "  history           история команд\n", C_FG, 0);
@@ -220,6 +286,13 @@ static void print_help(shell_t *sh)
     console_puts(c, "  write <файл> <текст>  записать файл\n", C_FG, 0);
     console_puts(c, "  rm <путь>         удалить файл/пустой каталог\n", C_FG, 0);
     console_puts(c, "  pkg / apt <команда>  менеджер пакетов (pkg help)\n", C_FG, 0);
+    console_puts(c, "  cuda [команда]     права root по паролю (sudo-подобно)\n", C_FG, 0);
+    console_puts(c, "  whoami / id        текущий пользователь и UID\n", C_FG, 0);
+    console_puts(c, "  useradd <имя> [-r] создать пользователя (root, запрос пароля)\n", C_FG, 0);
+    console_puts(c, "  userdel <имя>      удалить пользователя (root)\n", C_FG, 0);
+    console_puts(c, "  passwd [имя]       сменить пароль (root — любому)\n", C_FG, 0);
+    console_puts(c, "  su <имя>           сменить пользователя по паролю\n", C_FG, 0);
+    console_puts(c, "  users / exit       список пользователей / выход\n", C_FG, 0);
     console_puts(c, "  pip [install|uninstall|list] <имя> имитация Python-пакетов\n", C_FG, 0);
     console_puts(c, "  layout            переключить раскладку (Ctrl+Space)\n", C_FG, 0);
     console_puts(c, "  beep              писк спикера\n", C_FG, 0);
@@ -316,7 +389,7 @@ static void cmd_info(shell_t *sh)
         strcpy(brand, "XTX Virtual CPU");
 
     console_t *c = sh->con;
-    console_printf(c, C_YELLOW, 0, "\nXTXOS 0.2\n");
+    console_printf(c, C_YELLOW, 0, "\nXTXOS 0.3\n");
     console_printf(c, C_FG, 0, "  Ядро:        32-bit x86, плоская модель, без libc\n");
     console_printf(c, C_FG, 0, "  Процессор:   %s (%s)\n", brand, vendor);
     console_printf(c, C_FG, 0, "  Экран:       %ux%u, %u bpp, VBE 0x%x\n",
@@ -386,6 +459,10 @@ static void cmd_cat(shell_t *sh, const char *arg)
         console_printf(sh->con, C_RED, 0, "cat: это каталог\n");
         return;
     }
+    if (!fs_can_read(n)) {
+        console_printf(sh->con, C_RED, 0, "cat: доступ запрещён (права root)\n");
+        return;
+    }
     console_puts(sh->con, n->content ? n->content : "", C_FG, 0);
     if (n->content && n->content[0] && n->content[strlen(n->content) - 1] != '\n')
         console_putc(sh->con, '\n', C_FG, 0);
@@ -400,6 +477,10 @@ static void cmd_cd(shell_t *sh, const char *arg)
     }
     if (!n->dir) {
         console_printf(sh->con, C_RED, 0, "cd: это не каталог\n");
+        return;
+    }
+    if (!fs_can_read(n)) {
+        console_printf(sh->con, C_RED, 0, "cd: доступ запрещён\n");
         return;
     }
     sh->cwd = n;
@@ -444,6 +525,7 @@ static void cmd_mkdir(shell_t *sh, const char *arg)
     fs_node_t *parent;
     char name[64];
     if (!split_path(sh, arg, &parent, name, sizeof(name)) ||
+        !fs_can_write(parent) ||
         !fs_create(parent, name, true, NULL)) {
         console_printf(sh->con, C_RED, 0, "mkdir: не удалось создать «%s»\n", arg);
         return;
@@ -460,11 +542,14 @@ static void cmd_touch(shell_t *sh, const char *arg)
     if (n) {
         if (n->dir)
             console_puts(sh->con, "touch: это каталог\n", C_RED, 0);
+        else if (!fs_can_write(n))
+            console_puts(sh->con, "touch: доступ запрещён\n", C_RED, 0);
         return;
     }
     fs_node_t *parent;
     char name[64];
     if (!split_path(sh, arg, &parent, name, sizeof(name)) ||
+        !fs_can_write(parent) ||
         !fs_create(parent, name, false, NULL))
         console_printf(sh->con, C_RED, 0, "touch: не удалось создать «%s»\n", arg);
 }
@@ -478,6 +563,10 @@ static void cmd_rm(shell_t *sh, const char *arg)
     fs_node_t *n = fs_resolve(sh->cwd, arg);
     if (!n) {
         console_printf(sh->con, C_RED, 0, "rm: нет такого пути: %s\n", arg);
+        return;
+    }
+    if (!fs_can_write(n) || !fs_can_write(n->parent ? n->parent : n)) {
+        console_puts(sh->con, "rm: доступ запрещён\n", C_RED, 0);
         return;
     }
     if (!fs_remove(n)) {
@@ -494,6 +583,10 @@ static void cmd_write(shell_t *sh, const char *path, const char *text)
     }
     fs_node_t *n = fs_resolve(sh->cwd, path);
     if (n) {
+        if (!fs_can_write(n)) {
+            console_puts(sh->con, "write: доступ запрещён\n", C_RED, 0);
+            return;
+        }
         if (n->dir || !fs_write(n, text ? text : "")) {
             console_puts(sh->con, "write: не удалось записать файл\n", C_RED, 0);
             return;
@@ -503,6 +596,7 @@ static void cmd_write(shell_t *sh, const char *path, const char *text)
     fs_node_t *parent;
     char name[64];
     if (!split_path(sh, path, &parent, name, sizeof(name)) ||
+        !fs_can_write(parent) ||
         !fs_create(parent, name, false, text ? text : ""))
         console_printf(sh->con, C_RED, 0, "write: не удалось создать «%s»\n", path);
 }
@@ -556,11 +650,13 @@ static void pkg_list(shell_t *sh, int mode)
             continue;
         if (mode == 3 && p->installed)
             continue;
+        if (mode == 4 && !p->held)
+            continue;
 
-        const char *marker = !p->installed ? "   " :
-                             (pkg_upgradable(p) ? "обн" : "уст");
-        uint32_t color = !p->installed ? C_DIM :
-                         (pkg_upgradable(p) ? C_YELLOW : C_GREEN);
+        const char *marker = p->held ? "зак" : (!p->installed ? "   " :
+                             (pkg_upgradable(p) ? "обн" : "уст"));
+        uint32_t color = p->held ? C_YELLOW : (!p->installed ? C_DIM :
+                         (pkg_upgradable(p) ? C_YELLOW : C_GREEN));
         console_printf(c, color, 0, "  [%s] %-14s %-8s %-5s ", marker, p->name,
                        p->installed ? p->installed_version : p->version, p->repo);
         console_printf(c, C_FG, 0, "%s\n", p->summary);
@@ -573,8 +669,9 @@ static void pkg_list(shell_t *sh, int mode)
         console_puts(c, "  (в этой выборке нет пакетов)\n", C_DIM, 0);
 
     console_printf(c, C_DIM, 0,
-                   "\nУстановлено %d из %d · доступно обновлений: %d\n",
-                   pkg_installed_count(), pkg_count(), pkg_upgradable_count());
+                   "\nУстановлено %d из %d · доступно обновлений: %d · закреплено: %d\n",
+                   pkg_installed_count(), pkg_count(), pkg_upgradable_count(),
+                   pkg_held_count());
     console_puts(c, "Установка: pkg install <имя> · поиск: pkg search <текст>\n",
                  C_DIM, 0);
 }
@@ -733,16 +830,32 @@ static void cmd_pkg(shell_t *sh, int argc, char **argv)
     char msg[4096];
     const char *sub = argc >= 2 ? argv[1] : "help";
 
+    static const char *const privileged[] = {
+        "install", "add", "remove", "rm", "delete", "upgrade",
+        "dist-upgrade", "autoremove", "update", "refresh", "download",
+        "fetch", "reinstall", "hold", "unhold", "fix", "clean", "repo"
+    };
+    bool needs_root = false;
+    for (unsigned i = 0; i < sizeof(privileged) / sizeof(privileged[0]); i++)
+        if (strcmp(sub, privileged[i]) == 0)
+            needs_root = true;
+    if (needs_root && !user_is_root()) {
+        console_puts(c, "pkg: insufficient privileges. Используйте cuda pkg ...\n",
+                     C_RED, 0);
+        return;
+    }
+
     if (strcmp(sub, "help") == 0 || strcmp(sub, "--help") == 0 ||
         strcmp(sub, "-h") == 0) {
         console_puts(c, "\nМенеджер пакетов XTXOS · синтаксис как у apt\n", C_YELLOW, 0);
         console_puts(c, "  pkg update                     обновить индексы репозиториев\n", C_FG, 0);
-        console_puts(c, "  pkg list [--installed|--available|--upgradable]\n", C_FG, 0);
+        console_puts(c, "  pkg list [--installed|--available|--upgradable|--held]\n", C_FG, 0);
         console_puts(c, "  pkg search <текст>             поиск по имени и описанию\n", C_FG, 0);
         console_puts(c, "  pkg info <имя>                 сведения о пакете\n", C_FG, 0);
         console_puts(c, "  pkg install <имя...>           установить (с зависимостями)\n", C_FG, 0);
         console_puts(c, "  pkg remove <имя...>            удалить пакеты\n", C_FG, 0);
         console_puts(c, "  pkg upgrade                    обновить установленные\n", C_FG, 0);
+        console_puts(c, "  pkg upgrade --dry-run          показать план без установки\n", C_FG, 0);
         console_puts(c, "  pkg autoremove                 удалить ненужные зависимости\n", C_FG, 0);
         console_puts(c, "  pkg download <имя>             загрузить архив в кэш\n", C_FG, 0);
         console_puts(c, "  pkg reinstall <имя>            переустановить файлы пакета\n", C_FG, 0);
@@ -771,6 +884,8 @@ static void cmd_pkg(shell_t *sh, int argc, char **argv)
                 mode = 2;
             else if (strcmp(argv[2], "--available") == 0)
                 mode = 3;
+            else if (strcmp(argv[2], "--held") == 0)
+                mode = 4;
         }
         pkg_list(sh, mode);
         return;
@@ -842,7 +957,13 @@ static void cmd_pkg(shell_t *sh, int argc, char **argv)
         return;
     }
     if (strcmp(sub, "upgrade") == 0 || strcmp(sub, "dist-upgrade") == 0) {
-        if (pkg_upgrade(msg, sizeof(msg)))
+        bool dry = false;
+        for (int i = 2; i < argc; i++)
+            if (strcmp(argv[i], "--dry-run") == 0 || strcmp(argv[i], "-n") == 0)
+                dry = true;
+        bool ok = dry ? pkg_upgrade_dry_run(msg, sizeof(msg)) :
+                        pkg_upgrade(msg, sizeof(msg));
+        if (ok)
             console_puts(c, msg, C_FG, 0);
         else
             console_puts(c, msg, C_RED, 0);
@@ -1002,6 +1123,12 @@ static void cmd_pip(shell_t *sh, int argc, char **argv)
 {
     console_t *c = sh->con;
     char msg[512];
+    if (argc >= 2 && (strcmp(argv[1], "install") == 0 ||
+                      strcmp(argv[1], "uninstall") == 0 ||
+                      strcmp(argv[1], "remove") == 0) && !user_is_root()) {
+        console_puts(c, "pip: insufficient privileges. Используйте cuda.\n", C_RED, 0);
+        return;
+    }
     if (argc < 2 || strcmp(argv[1], "list") == 0 || strcmp(argv[1], "freeze") == 0) {
         console_puts(c, "\npip (учебная имитация, Python-рантайма нет)\n", C_YELLOW, 0);
         for (int i = 0; i < pip_count(); i++)
@@ -1031,6 +1158,112 @@ static void cmd_pip(shell_t *sh, int argc, char **argv)
         return;
     }
     console_puts(c, "pip: команды install, uninstall, list\n", C_DIM, 0);
+}
+
+static void execute(shell_t *sh, char *utf);
+
+static void secret_clear(shell_t *sh)
+{
+    sh->secret_mode = 0;
+    sh->secret_buf[0] = 0;
+    sh->secret_len = 0;
+}
+
+static void secret_begin(shell_t *sh, int mode, const char *name,
+                         bool root, const char *command)
+{
+    sh->secret_mode = mode;
+    if (name)
+        strncpy(sh->secret_name, name, sizeof(sh->secret_name) - 1);
+    else
+        sh->secret_name[0] = 0;
+    sh->secret_root = root;
+    sh->secret_command[0] = 0;
+    if (command)
+        strncpy(sh->secret_command, command, sizeof(sh->secret_command) - 1);
+    sh->secret_buf[0] = 0;
+    sh->secret_len = 0;
+    shell_prompt(sh);
+}
+
+static void secret_finish(shell_t *sh)
+{
+    int mode = sh->secret_mode;
+    char pass[64];
+    sh->secret_buf[sh->secret_len] = 0;
+    strncpy(pass, sh->secret_buf, sizeof(pass) - 1);
+    char msg[256];
+    secret_clear(sh);
+
+    if (mode == 1) {                       /* su */
+        user_t *u = user_find(sh->secret_name);
+        if (!u) {
+            console_printf(sh->con, C_RED, 0, "su: пользователь не найден\n");
+        } else if (!user_is_root() && !user_check_password(u, pass)) {
+            console_puts(sh->con, "su: неверный пароль\n", C_RED, 0);
+        } else {
+            user_login(sh->secret_name, msg, sizeof(msg));
+            sh->cwd = fs_resolve(fs_root(), user_current()->home);
+            console_puts(sh->con, msg, C_GREEN, 0);
+        }
+    } else if (mode == 2) {                /* useradd: first password */
+        strncpy(sh->secret_first, pass, sizeof(sh->secret_first) - 1);
+        secret_begin(sh, 3, sh->secret_name, sh->secret_root, NULL);
+        return;
+    } else if (mode == 3) {                /* useradd: confirm */
+        if (strcmp(pass, sh->secret_first) != 0) {
+            console_puts(sh->con, "Пароли не совпадают. Пользователь не создан.\n", C_RED, 0);
+        } else {
+            if (user_add(sh->secret_name, sh->secret_first, sh->secret_root,
+                         msg, sizeof(msg)))
+                console_puts(sh->con, msg, C_GREEN, 0);
+            else
+                console_puts(sh->con, msg, C_RED, 0);
+        }
+    } else if (mode == 4) {                /* passwd: old password */
+        if (!user_check_password(user_current(), pass)) {
+            console_puts(sh->con, "passwd: неверный пароль\n", C_RED, 0);
+        } else {
+            secret_begin(sh, 5, sh->secret_name, false, NULL);
+            return;
+        }
+    } else if (mode == 5) {                /* passwd: new */
+        strncpy(sh->secret_first, pass, sizeof(sh->secret_first) - 1);
+        secret_begin(sh, 6, sh->secret_name, false, NULL);
+        return;
+    } else if (mode == 6) {                /* passwd: confirm */
+        user_t *u = sh->secret_name[0] ? user_find(sh->secret_name) : user_current();
+        if (strcmp(pass, sh->secret_first) != 0) {
+            console_puts(sh->con, "Пароли не совпадают.\n", C_RED, 0);
+        } else if (!u || !user_set_password(u, sh->secret_first)) {
+            console_puts(sh->con, "passwd: не удалось сменить пароль.\n", C_RED, 0);
+        } else {
+            console_printf(sh->con, C_GREEN, 0, "Пароль пользователя %s изменён.\n",
+                           u->name);
+        }
+    } else if (mode == 7) {                /* cuda */
+        user_t *root = user_find("root");
+        if (!user_is_root()) {
+            if (!root || !user_check_password(root, pass)) {
+                console_puts(sh->con, "cuda: неверный пароль root\n", C_RED, 0);
+                shell_prompt(sh);
+                return;
+            }
+            user_elevate();
+        }
+        if (sh->secret_command[0]) {
+            char command[512];
+            strncpy(command, sh->secret_command, sizeof(command) - 1);
+            execute(sh, command);
+            user_touch_elevation();
+        } else {
+            console_puts(sh->con,
+                         "Режим суперпользователя активен (timeout 2 мин). exit — выйти.\n",
+                         C_GREEN, 0);
+        }
+    }
+    if (!sh->secret_mode)
+        shell_prompt(sh);
 }
 
 static void next_arg(const char **p, char *out, size_t cap)
@@ -1145,6 +1378,114 @@ static void execute(shell_t *sh, char *utf)
         console_printf(sh->con, C_CYAN, 0, "Раскладка: %s\n", keyboard_layout() ? "RU" : "US");
     } else if (strcmp(cmd, "beep") == 0) {
         beep();
+    } else if (strcmp(cmd, "whoami") == 0) {
+        console_printf(sh->con, C_FG, 0, "%s (uid %u, gid %u)%s\n",
+                       user_current()->name, user_current()->uid,
+                       user_current()->gid,
+                       user_is_root() ? " — root" : "");
+    } else if (strcmp(cmd, "id") == 0) {
+        console_printf(sh->con, C_FG, 0,
+                       "uid=%u(%s) gid=%u home=%s %s\n",
+                       user_current()->uid, user_current()->name,
+                       user_current()->gid, user_current()->home,
+                       user_is_root() ? "superuser" : "user");
+    } else if (strcmp(cmd, "users") == 0) {
+        console_puts(sh->con, "\nПользователи XTXOS:\n", C_YELLOW, 0);
+        for (int i = 0; i < user_count(); i++) {
+            user_t *u = user_at(i);
+            console_printf(sh->con, u->superuser ? C_RED : C_GREEN, 0,
+                           "  %-12s uid=%-5u %-18s %s\n",
+                           u->name, u->uid, u->home,
+                           u->superuser ? "суперпользователь" : "обычный");
+        }
+    } else if (strcmp(cmd, "useradd") == 0) {
+        if (!user_is_root()) {
+            console_puts(sh->con, "useradd: нужны права root (cuda useradd ...)\n", C_RED, 0);
+        } else if (argc < 2) {
+            console_puts(sh->con, "useradd: укажите имя пользователя\n", C_RED, 0);
+        } else {
+            bool root = false;
+            const char *name = NULL;
+            for (int i = 1; i < argc; i++) {
+                if (strcmp(argv[i], "-r") == 0 || strcmp(argv[i], "--root") == 0)
+                    root = true;
+                else if (argv[i][0] != '-')
+                    name = argv[i];
+            }
+            if (!name)
+                console_puts(sh->con, "useradd: укажите имя\n", C_RED, 0);
+            else
+                secret_begin(sh, 2, name, root, NULL);
+        }
+    } else if (strcmp(cmd, "userdel") == 0) {
+        char msg[256];
+        if (!user_is_root())
+            console_puts(sh->con, "userdel: нужны права root\n", C_RED, 0);
+        else if (argc < 2)
+            console_puts(sh->con, "userdel: укажите имя\n", C_RED, 0);
+        else if (user_del(argv[1], msg, sizeof(msg)))
+            console_puts(sh->con, msg, C_GREEN, 0);
+        else
+            console_puts(sh->con, msg, C_RED, 0);
+    } else if (strcmp(cmd, "passwd") == 0) {
+        const char *target = argc >= 2 ? argv[1] : user_current()->name;
+        user_t *u = user_find(target);
+        if (!u) {
+            console_printf(sh->con, C_RED, 0, "passwd: пользователь %s не найден\n", target);
+        } else if (u != user_current() && !user_is_root()) {
+            console_puts(sh->con, "passwd: можно менять только свой пароль\n", C_RED, 0);
+        } else if (user_is_root()) {
+            secret_begin(sh, 5, u->name, false, NULL);
+        } else {
+            secret_begin(sh, 4, u->name, false, NULL);
+        }
+    } else if (strcmp(cmd, "su") == 0) {
+        char msg[256];
+        if (argc < 2) {
+            console_puts(sh->con, "su: укажите пользователя\n", C_RED, 0);
+        } else if (!user_find(argv[1])) {
+            console_printf(sh->con, C_RED, 0, "su: пользователь %s не найден\n", argv[1]);
+        } else if (user_is_root()) {
+            user_login(argv[1], msg, sizeof(msg));
+            sh->cwd = fs_resolve(fs_root(), user_current()->home);
+            console_puts(sh->con, msg, C_GREEN, 0);
+        } else {
+            secret_begin(sh, 1, argv[1], false, NULL);
+        }
+    } else if (strcmp(cmd, "exit") == 0) {
+        if (user_elevated()) {
+            user_drop_elevation();
+            console_puts(sh->con, "Права root сняты.\n", C_GREEN, 0);
+        } else if (strcmp(user_current()->name, "user") != 0) {
+            char msg[128];
+            user_login("user", msg, sizeof(msg));
+            sh->cwd = fs_resolve(fs_root(), user_current()->home);
+            console_puts(sh->con, msg, C_GREEN, 0);
+        } else {
+            console_puts(sh->con, "Нет активной сессии для выхода.\n", C_DIM, 0);
+        }
+    } else if (strcmp(cmd, "cuda") == 0 || strcmp(cmd, "sudo") == 0) {
+        char command[512];
+        command[0] = 0;
+        int pos = 0;
+        for (int i = 1; i < argc; i++) {
+            int n = strlen(argv[i]);
+            if (pos + n + 2 >= (int)sizeof(command))
+                break;
+            if (pos) command[pos++] = ' ';
+            strcpy(command + pos, argv[i]);
+            pos += n;
+        }
+        command[pos] = 0;
+        if (user_is_root()) {
+            if (pos) {
+                execute(sh, command);
+            } else {
+                console_puts(sh->con, "Вы уже суперпользователь.\n", C_DIM, 0);
+            }
+        } else {
+            secret_begin(sh, 7, NULL, false, command);
+        }
     } else if (strcmp(cmd, "theme") == 0) {
         console_puts(sh->con, "Тема применяется в графической оболочке (gui).\n", C_DIM, 0);
     } else if (strcmp(cmd, "gui") == 0 || strcmp(cmd, "startx") == 0) {
@@ -1191,6 +1532,48 @@ static void submit(shell_t *sh)
 
 void shell_key(shell_t *sh, key_event_t *ev)
 {
+    if (sh->secret_mode) {
+        if (ev->ctrl && (ev->ch == 'c' || ev->ch == 'C')) {
+            console_puts(sh->con, "^C\n", C_RED, 0);
+            secret_clear(sh);
+            shell_prompt(sh);
+            return;
+        }
+        if (ev->code == '\n') {
+            console_newline(sh->con);
+            secret_finish(sh);
+            return;
+        }
+        if (ev->code == '\b') {
+            if (sh->secret_len > 0) {
+                sh->secret_len--;
+                while (sh->secret_len > 0 &&
+                       ((uint8_t)sh->secret_buf[sh->secret_len] & 0xC0) == 0x80)
+                    sh->secret_len--;
+                sh->secret_buf[sh->secret_len] = 0;
+            }
+            if (sh->len > 0) {
+                sh->len--;
+                sh->pos = sh->len;
+            }
+            redraw_line(sh);
+            return;
+        }
+        if (ev->ch >= 32 && ev->ch < 0x10000) {
+            char u[8];
+            int n = utf8_encode(ev->ch, u);
+            if (sh->secret_len + n < (int)sizeof(sh->secret_buf) - 1) {
+                memcpy(sh->secret_buf + sh->secret_len, u, (size_t)n);
+                sh->secret_len += n;
+                sh->secret_buf[sh->secret_len] = 0;
+            }
+            for (int i = 0; i < n && sh->len < 255; i++)
+                sh->line[sh->len++] = '*';
+            sh->pos = sh->len;
+            redraw_line(sh);
+        }
+        return;
+    }
     if (ev->ctrl && (ev->ch == 'c' || ev->ch == 'C')) {
         console_puts(sh->con, "^C\n", C_RED, 0);
         shell_prompt(sh);

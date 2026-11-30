@@ -19,6 +19,15 @@ typedef struct shell {
     bool request_gui;
     boot_info_t *boot;
     bool gui_request;
+
+    /* interactive password prompts (sudo-style cuda, su, useradd, passwd) */
+    int secret_mode;             /* 0 — нет, 1..7 — см. shell.c */
+    char secret_name[24];
+    char secret_buf[64];
+    char secret_first[64];
+    int secret_len;
+    bool secret_root;
+    char secret_command[512];
 } shell_t;
 
 void shell_init(shell_t *sh, console_t *con, boot_info_t *boot);

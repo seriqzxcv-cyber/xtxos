@@ -17,6 +17,8 @@ const char *ui_app_name(int app)
     case APP_CALENDAR: return "Календарь";
     case APP_UPDATE: return "Центр обновлений";
     case APP_TASKS: return "Задачи";
+    case APP_NOTES: return "Заметки";
+    case APP_SNAKE: return "Змея";
     case APP_TRASH: return "Корзина";
     default: return "Приложения";
     }
@@ -239,6 +241,20 @@ static void ui_icon_retro(int app, int x, int y, int s)
             gfx_fill(x + 16, ly + 2, s - 26, 1, 0x808080);
         }
         break;
+    case APP_NOTES:
+        retro_frame(x, y, s, 0xC0C0C0);
+        gfx_fill(x + 5, y + 5, s - 10, s - 10, 0xFFFFCC);
+        for (int i = 0; i < 3; i++)
+            gfx_fill(x + 9, y + 11 + i * s / 5, s - 18, 1, 0x808080);
+        gfx_fill(x + 5, y + 5, 5, s - 10, 0x000080);
+        break;
+    case APP_SNAKE:
+        retro_frame(x, y, s, 0x000080);
+        gfx_fill(x + 5, y + 5, s - 10, s - 10, 0x000000);
+        gfx_fill(x + s / 4, y + s / 2, s / 5, s / 9, 0x00FF00);
+        gfx_fill(x + s / 2, y + s / 2, s / 5, s / 9, 0x00FF00);
+        gfx_fill(x + s * 3 / 4 - 2, y + s / 3, s / 8, s / 8, 0xFF0000);
+        break;
     case APP_TRASH:
         gfx_fill(x + s / 4, y + s / 4, s / 2, s * 3 / 5, 0x000000);
         gfx_fill(x + s / 4 + 1, y + s / 4 + 1, s / 2 - 2, s * 3 / 5 - 2, 0xC0C0C0);
@@ -329,6 +345,31 @@ static void draw_tasks_icon(int cx, int cy, int s)
     }
 }
 
+static void draw_notes_icon(int cx, int cy, int s)
+{
+    int w = s * 70 / 100, h = s * 74 / 100;
+    int x = cx - w / 2, y = cy - h / 2;
+    gfx_round(x, y, w, h, s / 12, 0xFFE27A);
+    gfx_round(x + s / 8, y - s / 14, w - s / 4, s / 10, s / 16, 0xFFB93D);
+    gfx_fill(x + s / 9, y + h / 5, w - s / 5, 2, 0xC9972C);
+    for (int i = 0; i < 3; i++)
+        gfx_fill(x + s / 9, y + h * 4 / 10 + i * h / 6,
+                 w - s / 5, 2, 0xB98B2B);
+    gfx_fill(x, y, s / 10, h, 0xE8752F);
+}
+
+static void draw_snake_icon(int cx, int cy, int s)
+{
+    int w = s * 72 / 100, h = s * 72 / 100;
+    int x = cx - w / 2, y = cy - h / 2;
+    gfx_round(x, y, w, h, s / 10, 0x14311F);
+    int cell = MAX(4, s / 9);
+    for (int i = 0; i < 3; i++)
+        gfx_round(x + w / 5 + i * cell, y + h / 2, cell - 1, cell - 1,
+                  2, i == 2 ? 0x8BE05A : 0x35C46A);
+    gfx_circle(x + w * 3 / 4, y + h / 3, cell / 2 + 1, 0xFF5B5B);
+}
+
 void ui_icon(int app, int x, int y, int s)
 {
     if (g_theme.retro) {
@@ -380,6 +421,14 @@ void ui_icon(int app, int x, int y, int s)
     case APP_TASKS:
         icon_base(x, y, s, s / 6, 0x63B7A8, 0x2E8B76);
         draw_tasks_icon(cx, cy, s);
+        break;
+    case APP_NOTES:
+        icon_base(x, y, s, s / 6, 0xF7C948, 0xE09B21);
+        draw_notes_icon(cx, cy, s);
+        break;
+    case APP_SNAKE:
+        icon_base(x, y, s, s / 6, 0x4CC96E, 0x1F9A4A);
+        draw_snake_icon(cx, cy, s);
         break;
     case APP_TRASH:
         draw_trash(cx, cy, s);

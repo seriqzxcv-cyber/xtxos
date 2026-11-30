@@ -21,10 +21,11 @@ static int g_menu_rect[5][4];
 static int g_clock_rect[4];
 static int g_snap_side[UI_MAX_WINDOWS]; /* 0 — нет, 1 — слева, 2 — справа */
 
-static int g_dock_bar_x, g_dock_bar_y = 716, g_dock_step = 52, g_dock_n = 12;
-static int g_dock_apps[12] = {
-    -1, APP_FILES, APP_TERM, APP_EDITOR, APP_TASKS, APP_CALC,
-    APP_SETTINGS, APP_PKG, APP_UPDATE, APP_CALENDAR, APP_BROWSER, APP_ABOUT
+static int g_dock_bar_x, g_dock_bar_y = 716, g_dock_step = 46, g_dock_n = 14;
+static int g_dock_apps[14] = {
+    -1, APP_FILES, APP_TERM, APP_EDITOR, APP_TASKS, APP_NOTES, APP_CALC,
+    APP_SNAKE, APP_SETTINGS, APP_PKG, APP_UPDATE, APP_CALENDAR, APP_BROWSER,
+    APP_ABOUT
 };
 static int g_dock_hover = -1;
 
@@ -84,8 +85,10 @@ static const bool g_menu_disabled[5][3] = {
     { false, false, true },
 };
 
-static const int g_def_w[APP_COUNT] = { 860, 760, 340, 860, 500, 920, 940, 780, 640, 780, 660 };
-static const int g_def_h[APP_COUNT] = { 540, 460, 520, 560, 430, 600, 620, 540, 560, 600, 520 };
+static const int g_def_w[APP_COUNT] = { 860, 760, 340, 860, 500, 920, 940,
+                                        780, 640, 780, 660, 700, 560 };
+static const int g_def_h[APP_COUNT] = { 540, 460, 520, 560, 430, 600, 620,
+                                        540, 560, 600, 520, 540, 580 };
 
 static bool in_rect(int mx, int my, int x, int y, int w, int h)
 {
@@ -1455,6 +1458,22 @@ static void handle_key(key_event_t *ev)
             return;
         }
     }
+    if (ev->alt && !ev->ctrl && (ev->code == 9 || ev->code == '\t')) {
+        if (g_ui.count > 1) {
+            int idx = g_ui.focus;
+            for (int n = 0; n < UI_MAX_WINDOWS; n++) {
+                idx++;
+                if (idx >= g_ui.count)
+                    idx = 0;
+                if (g_ui.win[idx].open && !g_ui.win[idx].minimized)
+                    break;
+            }
+            if (idx >= 0 && idx < g_ui.count && g_ui.win[idx].open &&
+                !g_ui.win[idx].minimized && idx != g_ui.focus)
+                win_raise(idx);
+        }
+        return;
+    }
     if (ev->ctrl && ev->alt &&
         (ev->code == KEY_LEFT || ev->code == KEY_RIGHT)) {
         if (g_ui.focus >= 0)
@@ -1473,6 +1492,8 @@ static void handle_key(key_event_t *ev)
         case 'k': case 'K': win_open(APP_CALENDAR); return;
         case 'u': case 'U': win_open(APP_UPDATE); return;
         case 'n': case 'N': win_open(APP_TASKS); return;
+        case 'i': case 'I': win_open(APP_NOTES); return;
+        case 'g': case 'G': win_open(APP_SNAKE); return;
         case 'p': case 'P': win_open(APP_PKG); return;
         case 'm': case 'M': g_ui.start_menu = !g_ui.start_menu; g_ui.dirty = true; return;
         case 'z': case 'Z':
@@ -1522,7 +1543,7 @@ void ui_splash(void)
             gfx_fill(px, py, pw, ph, 0xC0C0C0);
             gfx_bevel(px, py, pw, ph, 1);
             gfx_outline(px, py, pw, ph, 0x000000);
-            gfx_text_center(UI_PIXEL_F, cx, py + 34, 0x000000, "XTXOS 0.2");
+            gfx_text_center(UI_PIXEL_F, cx, py + 34, 0x000000, "XTXOS 0.3");
             gfx_text_center(UI_F13, cx, py + 72, 0x000000,
                             "Запуск графической оболочки...");
             gfx_spinner(cx, py + 150, 28, phase, 0x000080);
@@ -1544,7 +1565,7 @@ void ui_splash(void)
 
             gfx_text_center(&font_ui22b, cx, my + mark + 26, 0xF2F5FA, "XTXOS");
             gfx_text_center(&font_ui13, cx, my + mark + 62, 0x8FA3C4,
-                            "0.2  ·  графическая оболочка");
+                            "0.3  ·  графическая оболочка");
             gfx_spinner(cx, my + mark + 126, 30, phase, 0x2F6BFF);
             gfx_text_center(&font_ui13, cx, my + mark + 176, 0x5F7090,
                             "Запуск рабочего стола...");

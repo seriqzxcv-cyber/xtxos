@@ -234,7 +234,7 @@ static void files_draw(ui_window_t *w)
     }
 
     gfx_text(UI_F13, cx + 18, cy + 42 + SIDEBAR_COUNT * 36 + 16, g_theme.win_dim, "СИСТЕМА");
-    gfx_text(UI_F15, cx + 48, cy + 42 + SIDEBAR_COUNT * 36 + 42, g_theme.win_fg, "XTXOS 0.2");
+    gfx_text(UI_F15, cx + 48, cy + 42 + SIDEBAR_COUNT * 36 + 42, g_theme.win_fg, "XTXOS 0.3");
 
     /* path bar */
     int px = cx + side + 22, py = cy + 14;
@@ -852,7 +852,7 @@ static void settings_draw(ui_window_t *w)
         ksnprintf(mem, sizeof(mem), "%u КБ занято из %u КБ", heap_used() / 1024, heap_size() / 1024);
 
         const char *labels[] = { "Версия", "Ядро", "Процессор", "Экран", "Память", "Время работы" };
-        const char *values[] = { "XTXOS 0.2", "32-bit x86, без libc", brand,
+        const char *values[] = { "XTXOS 0.3", "32-bit x86, без libc", brand,
                                  "1280 × 800, 32 bpp", mem, upt };
         for (int i = 0; i < 6; i++) {
             int ry = y + 60 + i * 42;
@@ -943,7 +943,7 @@ static void about_draw(ui_window_t *w)
 
     gfx_text_center(UI_F22B, cx + cw / 2, my + mark + 14, g_theme.win_fg, "XTXOS");
     gfx_text_center(UI_F13, cx + cw / 2, my + mark + 50, g_theme.win_dim,
-                    "Версия 0.2");
+                    "Версия 0.3");
 
     int y = my + mark + 86;
     gfx_fill(cx + 30, y, cw - 60, 1, retro ? 0x808080 : 0xE5E5EA);
@@ -961,7 +961,7 @@ static void about_draw(ui_window_t *w)
         { "Процессор", brand },
         { "Память", "256 МБ ОЗУ" },
         { "Графика", "VBE 1280 × 800 × 32" },
-        { "Ядро", "XTX 0.2, 32-bit, без libc" },
+        { "Ядро", "XTX 0.3, 32-bit, без libc" },
         { "Время работы", upt },
     };
     for (int i = 0; i < 5; i++) {
@@ -1086,7 +1086,7 @@ static void br_draw_page(int x, int y, int w, int h)
                  "Сеть не поддерживается: это демонстрационный браузер, а не Mozilla Firefox.");
     } else if (g_br.page == BR_ABOUT) {
         gfx_text(UI_F22B, x, y, g_theme.retro ? 0x000000 : g_theme.win_fg, "О браузере");
-        gfx_text(UI_F13, x, y + 42, g_theme.win_dim, "XTX Browser 0.2 · демо");
+        gfx_text(UI_F13, x, y + 42, g_theme.win_dim, "XTX Browser 0.3 · демо");
         const char *text =
             "Это учебный браузер с локальными страницами xtx://. Он не является "
             "Mozilla Firefox и не содержит сетевого стека. Настоящий Firefox требует "
@@ -1356,6 +1356,14 @@ void app_open(int app, ui_window_t *w)
         strcpy(w->title, "Задачи");
         extra_open(APP_TASKS, w);
         break;
+    case APP_NOTES:
+        strcpy(w->title, "Заметки");
+        extra_open(APP_NOTES, w);
+        break;
+    case APP_SNAKE:
+        strcpy(w->title, "Змея");
+        extra_open(APP_SNAKE, w);
+        break;
     default:
         strcpy(w->title, "Окно");
         break;
@@ -1405,7 +1413,9 @@ void app_draw(int app, ui_window_t *w)
     case APP_EDITOR:
     case APP_CALENDAR:
     case APP_UPDATE:
-    case APP_TASKS: extra_draw(app, w); break;
+    case APP_TASKS:
+    case APP_NOTES:
+    case APP_SNAKE: extra_draw(app, w); break;
     default: break;
     }
 }
@@ -1422,7 +1432,9 @@ void app_click(int app, ui_window_t *w, int mx, int my, bool dbl)
     case APP_EDITOR:
     case APP_CALENDAR:
     case APP_UPDATE:
-    case APP_TASKS: extra_click(app, w, mx, my); break;
+    case APP_TASKS:
+    case APP_NOTES:
+    case APP_SNAKE: extra_click(app, w, mx, my); break;
     default: break;
     }
 }
@@ -1438,7 +1450,9 @@ void app_key(int app, ui_window_t *w, key_event_t *ev)
     case APP_EDITOR:
     case APP_CALENDAR:
     case APP_UPDATE:
-    case APP_TASKS: extra_key(app, w, ev); break;
+    case APP_TASKS:
+    case APP_NOTES:
+    case APP_SNAKE: extra_key(app, w, ev); break;
     default: break;
     }
 }

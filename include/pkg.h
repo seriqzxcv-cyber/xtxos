@@ -47,6 +47,7 @@ package_t *pkg_find(const char *name);
 bool pkg_app_installed(int app);
 int pkg_installed_count(void);
 int pkg_upgradable_count(void);
+int pkg_held_count(void);
 bool pkg_upgradable(package_t *p);
 uint32_t pkg_checksum(package_t *p);
 int pkg_total_installed_kb(void);
@@ -57,6 +58,7 @@ bool pkg_install_many(const char **names, int count, char *msg, size_t msg_size)
 bool pkg_remove(const char *name, char *msg, size_t msg_size);
 bool pkg_remove_many(const char **names, int count, char *msg, size_t msg_size);
 bool pkg_upgrade(char *msg, size_t msg_size);
+bool pkg_upgrade_dry_run(char *msg, size_t msg_size);
 bool pkg_autoremove(char *msg, size_t msg_size);
 bool pkg_update_repos(char *msg, size_t msg_size);
 bool pkg_download(const char *name, char *msg, size_t msg_size);

@@ -37,7 +37,7 @@ static package_t g_packages[] = {
             { "/usr/lib/libxtx.so.1",
               "XTXOS base runtime stub\nABI: 1\nсостав: pkg 1.0\n" },
             { "/etc/xtx-release",
-              "XTXOS 0.2\nbase 1.0\n" },
+              "XTXOS 0.3\nbase 1.0\n" },
             { "/usr/share/doc/xtx-base/copyright",
               "XTXOS base system\n(C) 2026 XTX Lab\nЛицензия: учебный демонстрационный код\n" },
         },
@@ -878,7 +878,7 @@ bool pkg_remove(const char *name, char *msg, size_t msg_size)
 /* upgrade / autoremove / repos                                      */
 /* ---------------------------------------------------------------- */
 
-bool pkg_upgrade(char *msg, size_t cap)
+static bool upgrade_plan(bool dry_run, char *msg, size_t cap)
 {
     if (!msg || cap < 64)
         return false;
@@ -899,14 +899,38 @@ bool pkg_upgrade(char *msg, size_t cap)
     }
 
     if (g_plan_count == 0) {
-        ksnprintf(msg, cap, "Все пакеты уже обновлены (%d установлено).\n",
-                  pkg_installed_count());
+        int held_up = 0;
+        for (int i = 0; i < PKG_COUNT; i++)
+            if (pkg_upgradable(&g_packages[i]) && g_packages[i].held)
+                held_up++;
+        if (held_up) {
+            msg_append(msg, cap,
+                       "Остальные пакеты обновлены (%d установлено).\n",
+                       pkg_installed_count());
+            msg_append(msg, cap, "Пропущены закреплённые пакеты:\n");
+            for (int i = 0; i < PKG_COUNT; i++) {
+                package_t *p = &g_packages[i];
+                if (pkg_upgradable(p) && p->held)
+                    msg_append(msg, cap, "  %s (%s → %s) — pkg unhold\n",
+                               p->name, p->installed_version, p->version);
+            }
+        } else {
+            ksnprintf(msg, cap, "Все пакеты уже обновлены (%d установлено).\n",
+                      pkg_installed_count());
+        }
         return true;
     }
 
     if (!check_conflicts(msg, cap)) {
         g_plan_count = 0;
         return false;
+    }
+
+    if (dry_run) {
+        msg_append(msg, cap, "Режим просмотра: изменения не применяются.\n");
+        plan_summary(msg, cap);
+        g_plan_count = 0;
+        return true;
     }
 
     plan_summary(msg, cap);
@@ -917,6 +941,16 @@ bool pkg_upgrade(char *msg, size_t cap)
 
     msg_append(msg, cap, "Готово. Обновлено: %d.\n", upgraded);
     return true;
+}
+
+bool pkg_upgrade(char *msg, size_t cap)
+{
+    return upgrade_plan(false, msg, cap);
+}
+
+bool pkg_upgrade_dry_run(char *msg, size_t cap)
+{
+    return upgrade_plan(true, msg, cap);
 }
 
 bool pkg_autoremove(char *msg, size_t cap)
@@ -1247,6 +1281,15 @@ int pkg_upgradable_count(void)
     int n = 0;
     for (int i = 0; i < PKG_COUNT; i++)
         if (pkg_upgradable(&g_packages[i]))
+            n++;
+    return n;
+}
+
+int pkg_held_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < PKG_COUNT; i++)
+        if (g_packages[i].held)
             n++;
     return n;
 }
