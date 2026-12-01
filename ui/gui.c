@@ -21,11 +21,10 @@ static int g_menu_rect[5][4];
 static int g_clock_rect[4];
 static int g_snap_side[UI_MAX_WINDOWS]; /* 0 — нет, 1 — слева, 2 — справа */
 
-static int g_dock_bar_x, g_dock_bar_y = 716, g_dock_step = 46, g_dock_n = 14;
-static int g_dock_apps[14] = {
-    -1, APP_FILES, APP_TERM, APP_EDITOR, APP_TASKS, APP_NOTES, APP_CALC,
-    APP_SNAKE, APP_SETTINGS, APP_PKG, APP_UPDATE, APP_CALENDAR, APP_BROWSER,
-    APP_ABOUT
+static int g_dock_bar_x, g_dock_bar_y = 716, g_dock_step = 52, g_dock_n = 11;
+static int g_dock_apps[11] = {
+    -1, APP_FILES, APP_TERM, APP_EDITOR, APP_CALC, APP_SETTINGS,
+    APP_PKG, APP_UPDATE, APP_CALENDAR, APP_BROWSER, APP_ABOUT
 };
 static int g_dock_hover = -1;
 
