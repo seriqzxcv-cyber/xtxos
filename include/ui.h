@@ -31,6 +31,8 @@ enum {
     APP_TASKS,
     APP_NOTES,
     APP_SNAKE,
+    APP_HELP,
+    APP_RES,
     APP_COUNT,
     APP_TRASH = 90,
 };

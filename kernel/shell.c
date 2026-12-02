@@ -111,7 +111,7 @@ static const char *const g_shell_commands[] = {
     "pwd", "ls", "cd", "cat", "mkdir", "touch", "write", "rm", "pkg", "apt",
     "apt-get", "pip", "layout", "beep", "theme", "gui", "startx", "reboot",
     "halt", "poweroff", "cuda", "sudo", "whoami", "id", "users", "useradd",
-    "userdel", "passwd", "su", "exit"
+    "userdel", "passwd", "su", "exit", "chmod", "chown"
 };
 #define SHELL_COMMAND_COUNT ((int)(sizeof(g_shell_commands) / sizeof(g_shell_commands[0])))
 
@@ -272,14 +272,14 @@ static void print_help(shell_t *sh)
     console_puts(c, "  clear             очистить экран\n", C_FG, 0);
     console_puts(c, "  echo <текст>      вывести текст\n", C_FG, 0);
     console_puts(c, "  info              сведения о системе\n", C_FG, 0);
-    console_puts(c, "  ver / notes       версия и заметки выпуска 0.3\n", C_FG, 0);
+    console_puts(c, "  ver / notes       версия и заметки выпуска 0.4\n", C_FG, 0);
     console_puts(c, "  update            проверить и установить обновления\n", C_FG, 0);
     console_puts(c, "  tree              дерево RAM-файловой системы\n", C_FG, 0);
     console_puts(c, "  history           история команд\n", C_FG, 0);
     console_puts(c, "  mem               карта памяти\n", C_FG, 0);
     console_puts(c, "  uptime            время работы\n", C_FG, 0);
     console_puts(c, "  date / time       дата и время\n", C_FG, 0);
-    console_puts(c, "  pwd / ls / cd     файловая система\n", C_FG, 0);
+    console_puts(c, "  pwd / ls [-l] / cd  файловая система и права\n", C_FG, 0);
     console_puts(c, "  cat <файл>        показать файл\n", C_FG, 0);
     console_puts(c, "  mkdir <имя>       создать каталог\n", C_FG, 0);
     console_puts(c, "  touch <имя>       создать пустой файл\n", C_FG, 0);
@@ -292,6 +292,7 @@ static void print_help(shell_t *sh)
     console_puts(c, "  userdel <имя>      удалить пользователя (root)\n", C_FG, 0);
     console_puts(c, "  passwd [имя]       сменить пароль (root — любому)\n", C_FG, 0);
     console_puts(c, "  su <имя>           сменить пользователя по паролю\n", C_FG, 0);
+    console_puts(c, "  chmod <режим> <путь> · chown <имя> <путь> (root)\n", C_FG, 0);
     console_puts(c, "  users / exit       список пользователей / выход\n", C_FG, 0);
     console_puts(c, "  pip [install|uninstall|list] <имя> имитация Python-пакетов\n", C_FG, 0);
     console_puts(c, "  layout            переключить раскладку (Ctrl+Space)\n", C_FG, 0);
@@ -389,7 +390,7 @@ static void cmd_info(shell_t *sh)
         strcpy(brand, "XTX Virtual CPU");
 
     console_t *c = sh->con;
-    console_printf(c, C_YELLOW, 0, "\nXTXOS 0.3\n");
+    console_printf(c, C_YELLOW, 0, "\nXTXOS 0.4\n");
     console_printf(c, C_FG, 0, "  Ядро:        32-bit x86, плоская модель, без libc\n");
     console_printf(c, C_FG, 0, "  Процессор:   %s (%s)\n", brand, vendor);
     console_printf(c, C_FG, 0, "  Экран:       %ux%u, %u bpp, VBE 0x%x\n",
@@ -421,7 +422,20 @@ static void cmd_mem(shell_t *sh)
     console_printf(c, C_FG, 0, "  Обои:        1280x800x32 @ 0x1400000 (4 МБ)\n");
 }
 
-static void cmd_ls(shell_t *sh, const char *arg)
+static char mode_bit(uint16_t mode, uint16_t bit, char c)
+{
+    return (mode & bit) ? c : '-';
+}
+
+static const char *owner_name(uint32_t uid)
+{
+    for (int i = 0; i < user_count(); i++)
+        if (user_at(i)->uid == uid)
+            return user_at(i)->name;
+    return "?";
+}
+
+static void cmd_ls(shell_t *sh, const char *arg, bool long_format)
 {
     fs_node_t *n = arg && *arg ? fs_resolve(sh->cwd, arg) : sh->cwd;
     if (!n) {
@@ -434,14 +448,71 @@ static void cmd_ls(shell_t *sh, const char *arg)
     }
     int count = 0;
     for (fs_node_t *it = n->first_child; it; it = it->next) {
-        if (it->dir)
+        if (long_format) {
+            char perms[11];
+            perms[0] = it->dir ? 'd' : '-';
+            perms[1] = mode_bit(it->mode, 0400, 'r');
+            perms[2] = mode_bit(it->mode, 0200, 'w');
+            perms[3] = mode_bit(it->mode, 0100, 'x');
+            perms[4] = mode_bit(it->mode, 0040, 'r');
+            perms[5] = mode_bit(it->mode, 0020, 'w');
+            perms[6] = mode_bit(it->mode, 0010, 'x');
+            perms[7] = mode_bit(it->mode, 0004, 'r');
+            perms[8] = mode_bit(it->mode, 0002, 'w');
+            perms[9] = mode_bit(it->mode, 0001, 'x');
+            perms[10] = 0;
+            console_printf(sh->con, it->uid == 0 ? C_YELLOW : C_FG, 0,
+                           "  %s  %-12s %8u B  %s%s\n", perms,
+                           owner_name(it->uid), it->size, it->name,
+                           it->dir ? "/" : "");
+        } else if (it->dir) {
             console_printf(sh->con, C_BLUE, 0, "  %s/\n", it->name);
-        else
+        } else {
             console_printf(sh->con, C_FG, 0, "  %s  (%u B)\n", it->name, it->size);
+        }
         count++;
     }
     if (!count)
         console_puts(sh->con, "  (пусто)\n", C_DIM, 0);
+}
+
+static uint16_t parse_octal(const char *s)
+{
+    uint16_t v = 0;
+    while (*s >= '0' && *s <= '7')
+        v = (uint16_t)((v << 3) + (uint16_t)(*s++ - '0'));
+    return v;
+}
+
+static void cmd_chmod(shell_t *sh, const char *mode, const char *path)
+{
+    if (!user_is_root()) {
+        console_puts(sh->con, "chmod: нужны права root (cuda chmod ...)\n", C_RED, 0);
+        return;
+    }
+    fs_node_t *n = path ? fs_resolve(sh->cwd, path) : NULL;
+    if (!n || !mode) {
+        console_puts(sh->con, "chmod: укажите режим и путь, например 600 file\n", C_RED, 0);
+        return;
+    }
+    fs_chown(n, n->uid, parse_octal(mode));
+    console_printf(sh->con, C_GREEN, 0, "Режим %s установлен: %s\n", mode, path);
+}
+
+static void cmd_chown(shell_t *sh, const char *owner, const char *path)
+{
+    if (!user_is_root()) {
+        console_puts(sh->con, "chown: нужны права root (cuda chown ...)\n", C_RED, 0);
+        return;
+    }
+    fs_node_t *n = path ? fs_resolve(sh->cwd, path) : NULL;
+    user_t *u = owner ? user_find(owner) : NULL;
+    if (!n || !u) {
+        console_puts(sh->con, "chown: укажите пользователя и путь\n", C_RED, 0);
+        return;
+    }
+    fs_chown(n, u->uid, n->mode);
+    console_printf(sh->con, C_GREEN, 0, "Владелец %s установлен: %s\n", owner, path);
 }
 
 static void cmd_cat(shell_t *sh, const char *arg)
@@ -824,6 +895,63 @@ static void pkg_rdepends_cmd(shell_t *sh, package_t *p)
         console_puts(c, "  нет\n", C_DIM, 0);
 }
 
+static void pkg_file_owner(shell_t *sh, const char *path)
+{
+    console_t *c = sh->con;
+    console_printf(c, C_YELLOW, 0, "\nФайл: %s\n", path);
+    int found = 0;
+    for (int i = 0; i < pkg_count(); i++) {
+        package_t *p = pkg_at(i);
+        for (int k = 0; k < p->file_count; k++) {
+            if (strcmp(p->files[k].path, path) != 0)
+                continue;
+            console_printf(c, p->installed ? C_GREEN : C_DIM, 0,
+                           "  %s %s — %s\n", p->name,
+                           p->installed ? p->installed_version : p->version,
+                           p->installed ? "установлен" : "не установлен");
+            found++;
+            break;
+        }
+    }
+    if (!found)
+        console_puts(c, "  Ни один пакет не содержит этот файл.\n", C_DIM, 0);
+}
+
+static void pkg_dep_tree(shell_t *sh, package_t *p, int depth,
+                         package_t **stack, int *count)
+{
+    if (!p || depth > 6)
+        return;
+    for (int i = 0; i < *count; i++)
+        if (stack[i] == p)
+            return;
+    if (*count >= 8)
+        return;
+    char pad[16];
+    int n = 0;
+    while (n < 14 && n < depth * 2)
+        pad[n++] = ' ';
+    if (depth > 0)
+        pad[n++] = 0;
+    else
+        pad[n++] = 0;
+    stack[(*count)++] = p;
+    console_printf(sh->con, p->installed ? C_GREEN : C_DIM, 0,
+                   "  %s%s %s\n", pad, p->name,
+                   p->installed ? p->installed_version : p->version);
+    for (int i = 0; i < p->dep_count; i++) {
+        char dn[32];
+        dep_name_of(p->deps[i], dn, sizeof(dn));
+        package_t *d = pkg_find(dn);
+        if (d)
+            pkg_dep_tree(sh, d, depth + 1, stack, count);
+        else
+            console_printf(sh->con, C_RED, 0, "  %s%s — не найден\n",
+                           pad, dn);
+    }
+    (*count)--;
+}
+
 static void cmd_pkg(shell_t *sh, int argc, char **argv)
 {
     console_t *c = sh->con;
@@ -862,7 +990,8 @@ static void cmd_pkg(shell_t *sh, int argc, char **argv)
         console_puts(c, "  pkg hold <имя>                 закрепить версию (unhold — снять)\n", C_FG, 0);
         console_puts(c, "  pkg cache                      показать кэш пакетов\n", C_FG, 0);
         console_puts(c, "  pkg files <имя>                файлы пакета\n", C_FG, 0);
-        console_puts(c, "  pkg depends <имя>              прямые зависимости\n", C_FG, 0);
+        console_puts(c, "  pkg file <путь>                какой пакет содержит файл\n", C_FG, 0);
+        console_puts(c, "  pkg depends <имя> [--tree]     зависимости / дерево зависимостей\n", C_FG, 0);
         console_puts(c, "  pkg rdepends <имя>             обратные зависимости\n", C_FG, 0);
         console_puts(c, "  pkg verify [имя]               проверить целостность файлов\n", C_FG, 0);
         console_puts(c, "  pkg fix                        восстановить изменённые файлы\n", C_FG, 0);
@@ -1058,7 +1187,22 @@ static void cmd_pkg(shell_t *sh, int argc, char **argv)
             console_printf(c, C_RED, 0, "pkg: пакет «%s» не найден\n", argv[2]);
             return;
         }
-        pkg_depends_cmd(sh, p);
+        if (argc >= 4 && strcmp(argv[3], "--tree") == 0) {
+            package_t *stack[8];
+            int count = 0;
+            console_printf(c, C_YELLOW, 0, "\nДерево зависимостей %s:\n", p->name);
+            pkg_dep_tree(sh, p, 0, stack, &count);
+        } else {
+            pkg_depends_cmd(sh, p);
+        }
+        return;
+    }
+    if (strcmp(sub, "file") == 0 || strcmp(sub, "owns") == 0) {
+        if (argc < 3) {
+            console_puts(c, "pkg: укажите путь к файлу\n", C_RED, 0);
+            return;
+        }
+        pkg_file_owner(sh, argv[2]);
         return;
     }
     if (strcmp(sub, "rdepends") == 0 || strcmp(sub, "rsearch") == 0) {
@@ -1351,7 +1495,13 @@ static void execute(shell_t *sh, char *utf)
         fs_path(sh->cwd, path, sizeof(path));
         console_printf(sh->con, C_FG, 0, "%s\n", path);
     } else if (strcmp(cmd, "ls") == 0) {
-        cmd_ls(sh, argc > 1 ? argv[1] : NULL);
+        bool long_format = argc >= 2 && strcmp(argv[1], "-l") == 0;
+        cmd_ls(sh, long_format ? (argc >= 3 ? argv[2] : NULL) :
+                    (argc >= 2 ? argv[1] : NULL), long_format);
+    } else if (strcmp(cmd, "chmod") == 0) {
+        cmd_chmod(sh, argc >= 2 ? argv[1] : NULL, argc >= 3 ? argv[2] : NULL);
+    } else if (strcmp(cmd, "chown") == 0) {
+        cmd_chown(sh, argc >= 2 ? argv[1] : NULL, argc >= 3 ? argv[2] : NULL);
     } else if (strcmp(cmd, "cd") == 0) {
         cmd_cd(sh, argc > 1 ? argv[1] : NULL);
     } else if (strcmp(cmd, "cat") == 0) {

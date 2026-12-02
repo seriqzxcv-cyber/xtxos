@@ -37,7 +37,7 @@ static package_t g_packages[] = {
             { "/usr/lib/libxtx.so.1",
               "XTXOS base runtime stub\nABI: 1\nсостав: pkg 1.0\n" },
             { "/etc/xtx-release",
-              "XTXOS 0.3\nbase 1.0\n" },
+              "XTXOS 0.4\nbase 1.0\n" },
             { "/usr/share/doc/xtx-base/copyright",
               "XTXOS base system\n(C) 2026 XTX Lab\nЛицензия: учебный демонстрационный код\n" },
         },

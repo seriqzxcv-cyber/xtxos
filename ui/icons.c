@@ -19,6 +19,8 @@ const char *ui_app_name(int app)
     case APP_TASKS: return "Задачи";
     case APP_NOTES: return "Заметки";
     case APP_SNAKE: return "Змея";
+    case APP_HELP: return "Справка";
+    case APP_RES: return "Ресурсы системы";
     case APP_TRASH: return "Корзина";
     default: return "Приложения";
     }

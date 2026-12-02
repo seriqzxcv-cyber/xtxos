@@ -85,9 +85,9 @@ static const bool g_menu_disabled[5][3] = {
 };
 
 static const int g_def_w[APP_COUNT] = { 860, 760, 340, 860, 500, 920, 940,
-                                        780, 640, 780, 660, 700, 560 };
+                                        780, 640, 780, 660, 700, 560, 640, 680 };
 static const int g_def_h[APP_COUNT] = { 540, 460, 520, 560, 430, 600, 620,
-                                        540, 560, 600, 520, 540, 580 };
+                                        540, 560, 600, 520, 540, 580, 620, 560 };
 
 static bool in_rect(int mx, int my, int x, int y, int w, int h)
 {
@@ -1493,6 +1493,8 @@ static void handle_key(key_event_t *ev)
         case 'n': case 'N': win_open(APP_TASKS); return;
         case 'i': case 'I': win_open(APP_NOTES); return;
         case 'g': case 'G': win_open(APP_SNAKE); return;
+        case 'h': case 'H': win_open(APP_HELP); return;
+        case 'r': case 'R': win_open(APP_RES); return;
         case 'p': case 'P': win_open(APP_PKG); return;
         case 'm': case 'M': g_ui.start_menu = !g_ui.start_menu; g_ui.dirty = true; return;
         case 'z': case 'Z':
@@ -1542,7 +1544,7 @@ void ui_splash(void)
             gfx_fill(px, py, pw, ph, 0xC0C0C0);
             gfx_bevel(px, py, pw, ph, 1);
             gfx_outline(px, py, pw, ph, 0x000000);
-            gfx_text_center(UI_PIXEL_F, cx, py + 34, 0x000000, "XTXOS 0.3");
+            gfx_text_center(UI_PIXEL_F, cx, py + 34, 0x000000, "XTXOS 0.4");
             gfx_text_center(UI_F13, cx, py + 72, 0x000000,
                             "Запуск графической оболочки...");
             gfx_spinner(cx, py + 150, 28, phase, 0x000080);
@@ -1564,7 +1566,7 @@ void ui_splash(void)
 
             gfx_text_center(&font_ui22b, cx, my + mark + 26, 0xF2F5FA, "XTXOS");
             gfx_text_center(&font_ui13, cx, my + mark + 62, 0x8FA3C4,
-                            "0.3  ·  графическая оболочка");
+                            "0.4  ·  графическая оболочка");
             gfx_spinner(cx, my + mark + 126, 30, phase, 0x2F6BFF);
             gfx_text_center(&font_ui13, cx, my + mark + 176, 0x5F7090,
                             "Запуск рабочего стола...");

@@ -6,9 +6,12 @@
 #include "rtc.h"
 #include "pkg.h"
 #include "version.h"
+#include "heap.h"
+#include "user.h"
+#include "fb.h"
 
 /*
- * New applications of XTXOS 0.3:
+ * New applications of XTXOS 0.4:
  *   APP_EDITOR    — small text editor for the RAM filesystem
  *   APP_CALENDAR  — month view with selection and today marker
  *   APP_UPDATE    — update center with release notes and pkg integration
@@ -715,7 +718,7 @@ void upd_open(void)
     if (!g_upd.status[0])
         strcpy(g_upd.status,
                "Система обновлена. Для проверки репозиториев нажмите «Проверить».\n"
-               "Готово. Текущая версия: XTXOS 0.3.");
+               "Готово. Текущая версия: XTXOS 0.4.");
     g_ui.dirty = true;
 }
 
@@ -736,7 +739,7 @@ bool upd_tick(void)
         strncpy(g_upd.status, msg, sizeof(g_upd.status) - 1);
         g_upd.status[sizeof(g_upd.status) - 1] = 0;
         append_text(g_upd.status, sizeof(g_upd.status),
-                        "Проверка завершена. Система актуальна (XTXOS 0.3).\n");
+                        "Проверка завершена. Система актуальна (XTXOS 0.4).\n");
     } else {
         pkg_update_repos(msg, sizeof(msg));
         char msg2[1024];
@@ -810,7 +813,7 @@ static void upd_draw(ui_window_t *w)
         }
         ny += 4;
     }
-    gfx_text(UI_F15B, px, ny, fg, "Что нового в 0.3");
+    gfx_text(UI_F15B, px, ny, fg, "Что нового в 0.4");
     int notes_end = wrap_text_local(UI_F13, px, ny + 26, pw - 8, fg,
                                      xtx_release_notes(), 10);
 
@@ -976,7 +979,7 @@ static void tasks_load(void)
         }
     }
     if (g_tasks.count == 0) {
-        strcpy(g_tasks.lines[0], "[ ] Изучить XTXOS 0.3");
+        strcpy(g_tasks.lines[0], "[ ] Изучить XTXOS 0.4");
         strcpy(g_tasks.lines[1], "[x] Установить firefox через pkg");
         g_tasks.count = 2;
     }
@@ -1713,6 +1716,277 @@ static void snake_key(key_event_t *ev)
 }
 
 /* ---------------------------------------------------------------- */
+/* help (hidden app, Ctrl+Alt+H)                                    */
+/* ---------------------------------------------------------------- */
+
+#define HELP_PAGES 3
+
+static const char *const g_help_pages[HELP_PAGES] = {
+    "Ctrl+Alt+T  Терминал\n"
+    "Ctrl+Alt+F  Файлы\n"
+    "Ctrl+Alt+E  Текстовый редактор\n"
+    "Ctrl+Alt+K  Календарь\n"
+    "Ctrl+Alt+P  Пакеты\n"
+    "Ctrl+Alt+U  Центр обновлений\n"
+    "Ctrl+Alt+B  Браузер\n"
+    "Ctrl+Alt+C  Калькулятор\n"
+    "Ctrl+Alt+S  Настройки\n"
+    "Ctrl+Alt+M  Меню «Пуск»\n"
+    "Ctrl+Alt+N  Задачи (скрыто из меню)\n"
+    "Ctrl+Alt+I  Заметки (скрыто из меню)\n"
+    "Ctrl+Alt+G  Змея (скрыто из меню)\n"
+    "Ctrl+Alt+H  Справка (скрыто из меню)\n"
+    "Ctrl+Alt+R  Ресурсы (скрыто из меню)\n"
+    "Alt+Tab     Следующее окно\n"
+    "Ctrl+Alt+Стрелки  Привязка окна к половине экрана\n"
+    "Ctrl+Alt+Z  Развернуть/восстановить\n"
+    "Ctrl+Alt+X  Свернуть\n"
+    "Ctrl+Alt+Q  Закрыть окно\n"
+    "Esc         Закрыть меню\n",
+
+    "help              список команд\n"
+    "Tab               дополнить команду или подкоманду pkg\n"
+    "Стрелки вверх/вниз  история команд\n"
+    "Ctrl+C / Ctrl+L / Ctrl+U  отмена / очистка / строка\n"
+    "ls [-l]           файлы с владельцем и правами\n"
+    "cat, cd, mkdir, touch, write, rm  RAM-файловая система\n"
+    "pkg help          менеджер пакетов\n"
+    "pkg upgrade -n    план обновлений без изменений\n"
+    "pkg list --held   закреплённые пакеты\n"
+    "pkg file <путь>   какой пакет содержит файл\n"
+    "tree, history, mem, uptime, date, ver, notes\n"
+    "gui               рабочий стол",
+
+    "whoami, id        текущий пользователь и UID\n"
+    "users             список пользователей\n"
+    "cuda [команда]    выполнить от root по паролю\n"
+    "cuda              привилегированная сессия на 2 минуты\n"
+    "useradd <имя> [-r]  создать пользователя с паролем\n"
+    "userdel <имя>     удалить обычного пользователя\n"
+    "passwd [имя]      сменить пароль\n"
+    "su <имя>          войти под другим пользователем\n"
+    "chmod <режим> <путь>  например 600 readme.md\n"
+    "chown <имя> <путь>    сменить владельца файла\n"
+    "exit              снять права root / сменить пользователя\n"
+    "\n"
+    "Стартовые пароли: user / user, root / root."
+};
+
+typedef struct help_state {
+    int page;
+    int prev_rect[4], next_rect[4];
+} help_state_t;
+
+static help_state_t g_help;
+
+static void help_open(void)
+{
+    g_help.page = 0;
+    g_ui.dirty = true;
+}
+
+static void help_draw(ui_window_t *w)
+{
+    int cx = ui_content_x(w), cy = ui_content_y(w);
+    int cw = ui_content_w(w), ch = ui_content_h(w);
+    int retro = g_theme.retro;
+    uint32_t fg = retro ? 0x000000 : g_theme.win_fg;
+    uint32_t dim = retro ? 0x404040 : g_theme.win_dim;
+    uint32_t accent = retro ? 0x000080 : g_theme.accent;
+
+    gfx_fill(cx, cy, cw, ch, retro ? 0xC0C0C0 : g_theme.content_bg);
+    gfx_text(UI_F22B, cx + 24, cy + 16, fg, "Справка XTXOS");
+    gfx_text(UI_F13, cx + 24, cy + 46, dim,
+             "Краткая памятка по клавишам, консоли и правам");
+
+    const char *sections[HELP_PAGES] = {
+        "Горячие клавиши", "Консоль", "Пользователи и права"
+    };
+    gfx_text(UI_F15B, cx + 24, cy + 74, accent, sections[g_help.page]);
+
+    gfx_set_clip(cx + 20, cy + 100, cx + cw - 20, cy + ch - 62);
+    wrap_text_local(UI_F15, cx + 24, cy + 104, cw - 48, fg,
+                    g_help_pages[g_help.page], 40);
+    gfx_reset_clip();
+
+    int by = cy + ch - 48;
+    g_help.prev_rect[0] = cx + 24;
+    g_help.prev_rect[1] = by;
+    g_help.prev_rect[2] = 130;
+    g_help.prev_rect[3] = 34;
+    g_help.next_rect[0] = cx + 164;
+    g_help.next_rect[1] = by;
+    g_help.next_rect[2] = 130;
+    g_help.next_rect[3] = 34;
+    if (retro) {
+        gfx_fill(cx + 24, by, 130, 34, 0xC0C0C0);
+        gfx_bevel(cx + 24, by, 130, 34, 1);
+        gfx_fill(cx + 164, by, 130, 34, 0xC0C0C0);
+        gfx_bevel(cx + 164, by, 130, 34, 1);
+        gfx_text_center(UI_F13, cx + 89, by + 9, 0x000000, "Назад");
+        gfx_text_center(UI_F13, cx + 229, by + 9, 0x000000, "Далее");
+    } else {
+        gfx_round(cx + 24, by, 130, 34, 8, g_theme.button_bg);
+        gfx_round(cx + 164, by, 130, 34, 8, accent);
+        gfx_text_center(UI_F13, cx + 89, by + 9, fg, "Назад");
+        gfx_text_center(UI_F13, cx + 229, by + 9, 0xFFFFFF, "Далее");
+    }
+    char page[32];
+    ksnprintf(page, sizeof(page), "%d / %d", g_help.page + 1, HELP_PAGES);
+    gfx_text_right(UI_F13, cx + cw - 24, by + 9, dim, page);
+}
+
+static void help_click(ui_window_t *w, int mx, int my)
+{
+    (void)w;
+    if (in_rect(mx, my, g_help.prev_rect[0], g_help.prev_rect[1],
+                g_help.prev_rect[2], g_help.prev_rect[3])) {
+        g_help.page--;
+        if (g_help.page < 0) g_help.page = HELP_PAGES - 1;
+        g_ui.dirty = true;
+    } else if (in_rect(mx, my, g_help.next_rect[0], g_help.next_rect[1],
+                       g_help.next_rect[2], g_help.next_rect[3])) {
+        g_help.page++;
+        if (g_help.page >= HELP_PAGES) g_help.page = 0;
+        g_ui.dirty = true;
+    }
+}
+
+static void help_key(key_event_t *ev)
+{
+    if (ev->code == KEY_LEFT || ev->code == KEY_PAGEUP)
+        g_help.page = (g_help.page + HELP_PAGES - 1) % HELP_PAGES;
+    else if (ev->code == KEY_RIGHT || ev->code == KEY_PAGEDOWN ||
+             ev->code == ' ')
+        g_help.page = (g_help.page + 1) % HELP_PAGES;
+    else
+        return;
+    g_ui.dirty = true;
+}
+
+/* ---------------------------------------------------------------- */
+/* resources (hidden app, Ctrl+Alt+R)                               */
+/* ---------------------------------------------------------------- */
+
+typedef struct res_state {
+    char info[1400];
+    int refresh_rect[4];
+} res_state_t;
+
+static res_state_t g_res;
+
+static int count_nodes(fs_node_t *n)
+{
+    if (!n)
+        return 0;
+    int c = 1;
+    for (fs_node_t *it = n->first_child; it; it = it->next)
+        c += count_nodes(it);
+    return c;
+}
+
+static void res_refresh(void)
+{
+    char buf[256];
+    int pos = 0;
+    g_res.info[0] = 0;
+
+    pos += ksnprintf(g_res.info + pos, sizeof(g_res.info) - (size_t)pos,
+                     "Пользователь: %s (uid %u, %s)\n",
+                     user_current()->name, user_current()->uid,
+                     user_is_root() ? "root" : "обычный");
+    pos += ksnprintf(g_res.info + pos, sizeof(g_res.info) - (size_t)pos,
+                     "Пользователей в системе: %d\n\n", user_count());
+    pos += ksnprintf(g_res.info + pos, sizeof(g_res.info) - (size_t)pos,
+                     "Версия: XTXOS " XTX_VERSION " · сборка " XTX_BUILD_DATE "\n");
+    pos += ksnprintf(g_res.info + pos, sizeof(g_res.info) - (size_t)pos,
+                     "Экран: %ux%u, %u bpp\n", g_width, g_height, g_fb.bpp);
+    pos += ksnprintf(g_res.info + pos, sizeof(g_res.info) - (size_t)pos,
+                     "Время работы: %u c\n\n", pit_uptime_ms() / 1000);
+    pos += ksnprintf(g_res.info + pos, sizeof(g_res.info) - (size_t)pos,
+                     "Куча ядра: %u / %u КБ\n", heap_used() / 1024,
+                     heap_size() / 1024);
+    pos += ksnprintf(g_res.info + pos, sizeof(g_res.info) - (size_t)pos,
+                     "Узлов RAM-ФС: %d (лимит 384)\n", count_nodes(fs_root()));
+    pos += ksnprintf(g_res.info + pos, sizeof(g_res.info) - (size_t)pos,
+                     "Пакетов: %d установлено из %d, обновлений %d, закреплено %d\n\n",
+                     pkg_installed_count(), pkg_count(),
+                     pkg_upgradable_count(), pkg_held_count());
+    pkg_cache_list(buf, sizeof(buf));
+    pos += ksnprintf(g_res.info + pos, sizeof(g_res.info) - (size_t)pos,
+                     "Кэш пакетов:\n%s\n", buf);
+    if (pos >= (int)sizeof(g_res.info))
+        g_res.info[sizeof(g_res.info) - 1] = 0;
+}
+
+static void res_open(void)
+{
+    res_refresh();
+    g_ui.dirty = true;
+}
+
+static void res_draw(ui_window_t *w)
+{
+    int cx = ui_content_x(w), cy = ui_content_y(w);
+    int cw = ui_content_w(w), ch = ui_content_h(w);
+    int retro = g_theme.retro;
+    uint32_t fg = retro ? 0x000000 : g_theme.win_fg;
+    uint32_t dim = retro ? 0x404040 : g_theme.win_dim;
+    uint32_t accent = retro ? 0x000080 : g_theme.accent;
+
+    gfx_fill(cx, cy, cw, ch, retro ? 0xC0C0C0 : g_theme.content_bg);
+    gfx_text(UI_F22B, cx + 24, cy + 16, fg, "Ресурсы системы");
+    gfx_text(UI_F13, cx + 24, cy + 48, dim,
+             "Куча, файловая система, пакеты и кэш");
+
+    int px = cx + 24, py = cy + 82, pw = cw - 48, ph = ch - 146;
+    if (retro) {
+        gfx_fill(px, py, pw, ph, 0xFFFFFF);
+        gfx_bevel(px, py, pw, ph, 0);
+        gfx_outline(px, py, pw, ph, 0x000000);
+    } else {
+        gfx_round(px, py, pw, ph, 10, g_theme.panel_bg);
+    }
+    gfx_set_clip(px + 12, py + 8, px + pw - 12, py + ph - 8);
+    wrap_text_local(UI_F15, px + 14, py + 12, pw - 28, fg,
+                    g_res.info, (ph - 20) / UI_F15->cell_h + 1);
+    gfx_reset_clip();
+
+    int by = cy + ch - 48;
+    g_res.refresh_rect[0] = cx + 24;
+    g_res.refresh_rect[1] = by;
+    g_res.refresh_rect[2] = 150;
+    g_res.refresh_rect[3] = 34;
+    if (retro) {
+        gfx_fill(cx + 24, by, 150, 34, 0xC0C0C0);
+        gfx_bevel(cx + 24, by, 150, 34, 1);
+        gfx_text_center(UI_F13, cx + 99, by + 9, 0x000000, "Обновить");
+    } else {
+        gfx_round(cx + 24, by, 150, 34, 8, accent);
+        gfx_text_center(UI_F13, cx + 99, by + 9, 0xFFFFFF, "Обновить");
+    }
+    gfx_text(UI_F13, cx + 190, by + 9, dim, "R — обновить данные");
+}
+
+static void res_click(ui_window_t *w, int mx, int my)
+{
+    (void)w;
+    if (in_rect(mx, my, g_res.refresh_rect[0], g_res.refresh_rect[1],
+                g_res.refresh_rect[2], g_res.refresh_rect[3])) {
+        res_refresh();
+        g_ui.dirty = true;
+    }
+}
+
+static void res_key(key_event_t *ev)
+{
+    if (ev->ch == 'r' || ev->ch == 'R') {
+        res_refresh();
+        g_ui.dirty = true;
+    }
+}
+
+/* ---------------------------------------------------------------- */
 /* dispatch                                                          */
 /* ---------------------------------------------------------------- */
 
@@ -1730,6 +2004,10 @@ void extra_open(int app, ui_window_t *w)
         notes_open();
     else if (app == APP_SNAKE)
         snake_open();
+    else if (app == APP_HELP)
+        help_open();
+    else if (app == APP_RES)
+        res_open();
     (void)w;
 }
 
@@ -1747,6 +2025,10 @@ void extra_draw(int app, ui_window_t *w)
         notes_draw(w);
     else if (app == APP_SNAKE)
         snake_draw(w);
+    else if (app == APP_HELP)
+        help_draw(w);
+    else if (app == APP_RES)
+        res_draw(w);
 }
 
 void extra_click(int app, ui_window_t *w, int mx, int my)
@@ -1763,6 +2045,10 @@ void extra_click(int app, ui_window_t *w, int mx, int my)
         notes_click(w, mx, my);
     else if (app == APP_SNAKE)
         snake_click(w, mx, my);
+    else if (app == APP_HELP)
+        help_click(w, mx, my);
+    else if (app == APP_RES)
+        res_click(w, mx, my);
 }
 
 void extra_key(int app, ui_window_t *w, key_event_t *ev)
@@ -1778,6 +2064,10 @@ void extra_key(int app, ui_window_t *w, key_event_t *ev)
         notes_key(ev);
     else if (app == APP_SNAKE)
         snake_key(ev);
+    else if (app == APP_HELP)
+        help_key(ev);
+    else if (app == APP_RES)
+        res_key(ev);
 }
 
 bool extra_tick(int app)
